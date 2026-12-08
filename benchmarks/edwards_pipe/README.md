@@ -16,7 +16,7 @@ Results: see `results.md` and `edwards_pressure.png`. The closed end drops to ab
 
 The MOC leg advances p, u and h, not conserved quantities. Across the flashing front the HEM sound
 speed drops from about 1000 to 20 m/s, and first-order interpolation there does not conserve mass.
-The pipe's mass loss and the integrated break outflow differ by 22%, 12%, 7% and 4% at 50, 100,
+The pipe's mass loss and the integrated break outflow differ by 18%, 10%, 6% and 3% of the inventory at 50, 100,
 200 and 400 cells, so the error is first order in dz. The decompression front and the plateau pressure
 converge much faster than the mass balance. A conservative finite-volume leg for the two-phase phase
 of blowdown is a follow-up. A first attempt (HLL/Rusanov, on branch `stage5-wip`) conserves mass to
