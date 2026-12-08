@@ -55,6 +55,7 @@ class Leg:
     alpha: float = np.pi / 2
     eos: object = None                # Stage 5b: HEM leg if set (rho, c then from eos at p0, h0)
     h0: float = None                  # initial specific enthalpy [J/kg] for an eos leg
+    c_scale: float = 1.0              # eos legs: multiply the eos sound speed (2D network rule 2: sqrt 2)
     # filled by Network
     n: int = 0
     c_eff: float = 0.0
@@ -127,7 +128,7 @@ class Network:
                     raise ValueError(f"eos leg {leg.name!r} needs h0")
                 r0, c0 = leg.eos.state(float(p0), float(leg.h0))
                 leg.rho = r0 if leg.rho is None else leg.rho
-                leg.c = c0 if leg.c is None else leg.c
+                leg.c = c0 * leg.c_scale if leg.c is None else leg.c
                 # Courant number <= 1 at the initial sound speed (no wave-speed adjustment:
                 # the eos legs use interpolated characteristics)
                 leg.n = max(1, int(np.floor(leg.length / (leg.c * self.dt) + 1e-9)))
@@ -144,6 +145,7 @@ class Network:
             if leg.variable:
                 leg.h = np.full(leg.n + 1, float(leg.h0))
                 leg.rho_n, leg.c_n, _, _ = leg.eos.props(leg.p, leg.h)
+                leg.c_n = leg.c_n * leg.c_scale
         # every leg end must be either in a joint or have a boundary
         used = {}
         for j in self.joints:
@@ -335,6 +337,8 @@ class Network:
             if leg.variable:
                 leg.h = h_new
                 leg.rho_n, leg.c_n, _, _ = leg.eos.props(leg.p, leg.h)
+                if leg.c_scale != 1.0:
+                    leg.c_n = leg.c_n * leg.c_scale
         self.t = t1
 
     @staticmethod

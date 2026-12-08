@@ -109,8 +109,10 @@ def sheet_network(prefix: str, x: np.ndarray, y: np.ndarray, gap: float, rho: Op
     def add(name, i0, j0, i1, j1, area, x1=None):
         leg = Leg(name, float(np.hypot((x1 if x1 is not None else x[i1]) - x[i0], y[j1] - y[j0])),
                   float(area), rho, c_leg, eos=eos, h0=h0)
-        if eos is not None and c is not None:
-            leg.c = c_leg
+        if eos is not None:
+            leg.c_scale = SQRT2 if scale_c else 1.0
+            if c is not None:
+                leg.c = c_leg
         legs.append(leg)
         ends[(i0, j0)].append((name, "start"))
         ends[(i1, j1)].append((name, "end"))

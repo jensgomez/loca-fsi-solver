@@ -44,6 +44,8 @@ and the live doc linked there.
 | V6.0b | Flexible wall on a sheet (`network2d.sheet_wall`, rule 3b): piston mode vs k + rho c^2 W^2/V; doubles the fluid stiffness without rule 3 | Pass (0.3%) |
 | V6.2 | Fritz-Kiss cylinder in a narrow annulus (Takeuchi 1979), see `benchmarks/fritz_kiss`: lattice converges (2nd order) to thin-gap theory 17.18 Hz (test 17.0, MULTIFLEX 17.39); MOC matches the lattice to 0.15% | Pass |
 | V5.5 | Blowdown runs past 0.5 s raise `LOCAWindowWarning` (verified window `moc.LOCA_VALID_WINDOW`) | Pass |
+| V7.0 | HDR barrel beam (Timoshenko, interior water, mass ring): in-air modes 13.2/64.2/138.4 Hz vs Takeuchi 13.36/63.69/137.4 | Pass (3%) |
+| V7.1 | HDR V31.1 blowdown, beam-only barrel, see `benchmarks/hdr_v31_1`: wave timing and barrel displacement (0.032 vs 0.035 in) match the test; nozzle dp overpredicted 2-5x (beam-only rigidity, nozzle junction); FSI cuts support shear 4x vs rigid | Partial (beam+shell needed) |
 
 ## Units
 
@@ -62,4 +64,5 @@ python benchmarks/takeuchi1982_slab/run_benchmark.py
 python benchmarks/edwards_pipe/run_benchmark.py
 python benchmarks/slab_cold_leg_break/run_benchmark.py
 python benchmarks/fritz_kiss/run_benchmark.py
+python benchmarks/hdr_v31_1/run_benchmark.py
 ```

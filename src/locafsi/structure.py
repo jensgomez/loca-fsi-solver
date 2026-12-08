@@ -59,8 +59,14 @@ def guyan_reduce(M, K, master: Sequence[int]):
     return T.T @ M @ T, T.T @ K @ T, T
 
 
-def cantilever_beam(length, n_el, EI, mass_per_length, tip_mass=0.0, rot_spring=None):
+def cantilever_beam(length, n_el, EI, mass_per_length, tip_mass=0.0, rot_spring=None, kGA=None,
+                    return_full=False):
     """Euler-Bernoulli cantilever (clamped at node 0) with consistent mass.
+
+    ``kGA`` [N]: shear rigidity (shear coefficient x G x A); if given, the
+    element stiffness is the Timoshenko one with Phi = 12 EI / (kGA le^2)
+    (mass stays Euler-Bernoulli consistent).  Needed for short, thin tubes
+    such as a core barrel, where shear adds ~20% to the tip compliance.
 
     DOFs per node: (w, theta); the clamped node is removed, so DOF 2k-2 is the
     deflection of node k (k = 1..n_el).  ``rot_spring`` [N m/rad] replaces the
@@ -69,10 +75,11 @@ def cantilever_beam(length, n_el, EI, mass_per_length, tip_mass=0.0, rot_spring=
     Returns M, K (free DOFs) and the node positions.
     """
     le = length / n_el
-    k = EI / le**3 * np.array([[12, 6 * le, -12, 6 * le],
-                               [6 * le, 4 * le**2, -6 * le, 2 * le**2],
-                               [-12, -6 * le, 12, -6 * le],
-                               [6 * le, 2 * le**2, -6 * le, 4 * le**2]])
+    ph = 0.0 if kGA is None else 12.0 * EI / (kGA * le**2)
+    k = EI / ((1 + ph) * le**3) * np.array([[12, 6 * le, -12, 6 * le],
+                                            [6 * le, (4 + ph) * le**2, -6 * le, (2 - ph) * le**2],
+                                            [-12, -6 * le, 12, -6 * le],
+                                            [6 * le, (2 - ph) * le**2, -6 * le, (4 + ph) * le**2]])
     m = mass_per_length * le / 420 * np.array([[156, 22 * le, 54, -13 * le],
                                                [22 * le, 4 * le**2, 13 * le, -3 * le**2],
                                                [54, 13 * le, 156, -22 * le],
@@ -90,7 +97,11 @@ def cantilever_beam(length, n_el, EI, mass_per_length, tip_mass=0.0, rot_spring=
     else:
         K[1, 1] += rot_spring
         free = np.arange(1, N)
-    return M[np.ix_(free, free)], K[np.ix_(free, free)], np.linspace(0, length, n_el + 1)
+    out = (M[np.ix_(free, free)], K[np.ix_(free, free)], np.linspace(0, length, n_el + 1))
+    if return_full:
+        # full matrices and free-DOF indices, e.g. for support reactions K[fixed, free] @ x
+        return out + (M, K, free)
+    return out
 
 
 # ----------------------------------------------------------------------------
