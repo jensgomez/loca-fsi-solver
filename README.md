@@ -22,6 +22,13 @@ and the live doc linked there.
 | `references/` | Source papers (not committed if licensing forbids; see `references/README.md`) |
 | `docs/` | Plan and theory notes |
 
+## Status
+
+| ID | Benchmark | State |
+| --- | --- | --- |
+| V3.1, V3.2 | Two-mass barrel/vessel frequencies in air and with hydrodynamic mass (Takeuchi 1982) | Pass |
+| V4.2 | Coupled MOC + structure, barrel/vessel slab model (Takeuchi 1982), see `benchmarks/takeuchi1982_slab` | Pass, within 0.03% of the coupled eigen-solution |
+
 ## Getting started
 
 ```
@@ -29,4 +36,5 @@ python -m venv .venv
 .venv\Scripts\activate        # Windows
 pip install -e .[dev]
 pytest
+python benchmarks/takeuchi1982_slab/run_benchmark.py
 ```
