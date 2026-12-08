@@ -73,6 +73,23 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
    downcomer stays subcooled (1349 psia minimum at the top), so this is a model limit (instant HEM
    flashing, no nonequilibrium delay) rather than physics.
 
+7. Flashing robustness (follow-up to 5-6). Diagnosis: the barrel response does not depend on the time step;
+   with a finer nozzle (dt/4, 17 cells) the HEM two-phase plug in the nozzle persists, the downcomer near the
+   nozzle reaches saturation at 10.9 ms, and the flashed lattice then runs away (velocities of 200+ m/s,
+   supersonic for the mixture, which the acoustic joint model cannot handle). Two fixes were tried and dropped:
+   * Delayed flashing (Alamgir-Lienhard pressure undershoot, about 12 bar here): made every run worse,
+     because flashing inception at fixed enthalpy is a density jump (about 780 to 270 kg/m^3) that the
+     non-conservative p-u-h MOC turns into a mass and velocity shock.
+   * A pressure floor at the table minimum: runs finish, but the results after flashing are wrong
+     (0.17 in displacement, 2.1e6 lbf shear).
+   What is in the code now: `Network(flash_guard=("dc",))` raises `FlashingWarning` and records
+   `net.flash_time` when two-phase fluid reaches a guarded leg. The HDR model guards the downcomer.
+   The reported runs (16 x 17, 24 x 25, 32 x 33 at the default time step) never flash; the dt/4 run flashes
+   at 10.9 ms and the spread-nozzle runs at about 8 ms.
+
+   A real fix needs a nonequilibrium (relaxation) model with a transported vapour fraction, so that density
+   changes continuously during flashing, plus a joint model for choked two-phase flow.
+
 ## Next step
 
 Make the solver robust to flashing reaching the downcomer (finding 5-6) before trusting finer meshes;

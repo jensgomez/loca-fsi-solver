@@ -148,7 +148,7 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, 
     c_max = max(EOS.state(P0, h_dc)[1], EOS.state(P0, h_core)[1]) * np.sqrt(2)
     dz_min = min(x[1] - x[0], z[1] - z[0])
     net = Network(legs, joints, {("nozzle", "start"): brk}, dt=dt_factor * dz_min / c_max, p0=P0, adaptive=False,
-                  distributors=dist)
+                  distributors=dist, flash_guard=("dc",))
     # beam with a node at every sheet row; one wall per beam node (tributary rows)
     M, K, zb = barrel_beam(n_z)
     assert np.allclose(np.sort(zb), z)
@@ -203,4 +203,5 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0
     r = np.array(r)
     return dict(t=t, p_top90=r[:, 0], dp_noz90=r[:, 1], disp_120=r[:, 2], F_hyd=r[:, 3],
                 V_support=r[:, 4], M_support=r[:, 5], p_break=r[:, 6],
-                break_out=net.break_mass_out[("nozzle", "start")], z_disp=zb[k_disp])
+                break_out=net.break_mass_out[("nozzle", "start")], z_disp=zb[k_disp],
+                flash_time=net.flash_time)

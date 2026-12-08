@@ -47,6 +47,7 @@ and the live doc linked there.
 | V7.0 | HDR barrel beam (Timoshenko, interior water, mass ring): in-air modes 13.2/64.2/138.4 Hz vs Takeuchi 13.36/63.69/137.4 | Pass (3%) |
 | V7.1 | HDR V31.1 blowdown, beam-only barrel, see `benchmarks/hdr_v31_1`: wave timing and barrel displacement (0.032 vs 0.035 in) match the test; nozzle dp overpredicted 2-5x (beam-only rigidity, nozzle junction); FSI cuts support shear 4x vs rigid | Partial (beam+shell needed) |
 | V7.2 | `network.Distributor` (one leg end spread over several joints): symmetric tee identical to a normal junction, incl. flashing break; patch mass balance and power-consistent pressure. In HDR the spread nozzle makes the downcomer flash and the run diverge (see `benchmarks/hdr_v31_1`, findings 5-6) | Pass (solver); HDR open |
+| V7.3 | `Network(flash_guard=...)` raises `FlashingWarning` when two-phase fluid reaches a guarded leg (HDR guards the downcomer; flashing there is outside the verified range, see `benchmarks/hdr_v31_1` finding 7) | Pass |
 
 ## Units
 

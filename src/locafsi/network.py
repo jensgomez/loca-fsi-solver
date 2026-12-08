@@ -107,6 +107,14 @@ class Joint:
     p_fixed: object = None            # constant or p(t): joint held at this pressure (reservoir)
 
 
+class FlashingWarning(UserWarning):
+    """Two-phase fluid reached a leg listed in ``Network(flash_guard=...)``.
+
+    The 2D lattice and the explicit fluid-structure coupling are verified for
+    subcooled fluid only: once a guarded leg flashes, the fixed-step solver can
+    run away (HDR study, benchmarks/hdr_v31_1 findings 5-7)."""
+
+
 @dataclass
 class Distributor:
     """Leg end ``end`` = (leg, "start"|"end") spread over ``joints`` with ``weights``."""
@@ -122,7 +130,7 @@ class Network:
     def __init__(self, legs: List[Leg], joints: List[Joint], boundaries: Dict[tuple, Bc], dt: float,
                  p0: float = 0.0, u0: Optional[Dict[str, float]] = None,
                  adaptive: Optional[bool] = None, cfl: float = 0.9, dt_max: Optional[float] = None,
-                 distributors: List[Distributor] = ()):
+                 distributors: List[Distributor] = (), flash_guard=()):
         self.legs = {leg.name: leg for leg in legs}
         self.joints = list(joints)
         self.dt = float(dt)
@@ -174,6 +182,10 @@ class Network:
                     raise ValueError(f"leg end {e} used twice")
                 used[e] = j.name
         self.distributors = list(distributors)
+        # legs that must stay subcooled: name or name prefix
+        self.flash_guard = tuple(flash_guard)
+        self.flash_time = None
+        self.flash_legs = []
         jnames = {j.name: j for j in self.joints}
         self._dist_of = {}                   # joint name -> (distributor index, weight)
         for d_i, d in enumerate(self.distributors):
@@ -417,10 +429,18 @@ class Network:
             leg.p, leg.u, h_new = new[leg.name]
             if leg.variable:
                 leg.h = h_new
-                leg.rho_n, leg.c_n, _, _ = leg.eos.props(leg.p, leg.h)
+                leg.rho_n, leg.c_n, _, x_n = leg.eos.props(leg.p, leg.h)
                 if leg.c_scale != 1.0:
                     leg.c_n = leg.c_n * leg.c_scale
+                if (self.flash_guard and self.flash_time is None and np.any(x_n > 0)
+                        and leg.name.startswith(self.flash_guard)):
+                    self.flash_legs.append(leg.name)
         self.t = t1
+        if self.flash_legs and self.flash_time is None:
+            self.flash_time = t1
+            warnings.warn(f"two-phase fluid in guarded leg(s) {self.flash_legs[:5]} at t = {t1 * 1e3:.1f} ms: "
+                          "the solver is verified for subcooled fluid there; later results are not reliable.",
+                          FlashingWarning, stacklevel=2)
 
     @staticmethod
     def _v_in(pj, R, Z, K, rho):

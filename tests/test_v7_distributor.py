@@ -77,3 +77,19 @@ def test_symmetric_distributor_equals_tee_with_flashing_break():
     for n in ("a", "b1", "b2"):
         assert np.allclose(A.legs[n].p, B.legs[n].p, rtol=1e-9)
         assert np.allclose(A.legs[n].h, B.legs[n].h, rtol=1e-9)
+
+
+def test_flash_guard_warns_when_guarded_leg_flashes():
+    pytest.importorskip("iapws")
+    from locafsi.eos import HEMWater, IF97Water
+    from locafsi.moc import Break
+    from locafsi.network import FlashingWarning
+    eos = HEMWater()
+    h = IF97Water().liquid_pT(110e5, 541.15)[2]
+    legs = [Leg("noz", 1.0, 0.03, None, None, eos=eos, h0=h), Leg("dc", 3.0, 0.03, None, None, eos=eos, h0=h)]
+    net = Network(legs, [Joint("j", [("noz", "end"), ("dc", "start")])], {("noz", "start"): Break(0.03, t_open=1e-4)},
+                  dt=0.25 / 1500, p0=110e5, adaptive=False, flash_guard=("dc",))
+    with pytest.warns(FlashingWarning):
+        while net.t < 0.01 and net.flash_time is None:
+            net.step()
+    assert net.flash_legs == ["dc"] and net.flash_time > 0.6e-3     # nozzle flashes first, not guarded
