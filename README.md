@@ -28,6 +28,7 @@ and the live doc linked there.
 | --- | --- | --- |
 | V0.1 | Water properties (IAPWS-IF97) at the papers' states, saturation | Pass |
 | V1.1-V1.4 | Single-leg MOC: Joukowsky valve closure, wave arrival, friction steady state, hydrostatics | Pass (exact to round-off where analytical) |
+| V2.1-V2.4 | Networks: junction transmission/reflection (incl. Takeuchi 1982 penetration factor 0.65), tee with unequal sound speeds, joint loss, HDR-like 30.5 m acoustic loop (30 Hz), mass conservation | Pass |
 | V3.1, V3.2 | Two-mass barrel/vessel frequencies in air and with hydrodynamic mass (Takeuchi 1982) | Pass |
 | V4.2 | Coupled MOC + structure, barrel/vessel slab model (Takeuchi 1982), see `benchmarks/takeuchi1982_slab` | Pass, within 0.03% of the coupled eigen-solution |
 
