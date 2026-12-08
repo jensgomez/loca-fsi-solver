@@ -13,10 +13,10 @@ answer is known.
   vessel; vessel M_V = 315.2 t on k_V = 2.452 GN/m to ground. Slabs 7.62 m high, 1.168 m wide.
 - Fluid: water, rho = 749.7 kg/m3, in two downcomer gaps of b = 0.254 m on either side of the
   barrel. The gaps are closed at the top and joined at the bottom (the boundary conditions of
-  the paper's Appendix A), modelled as one 15.24 m MOC pipe folded into a U.
-- Coupling: barrel-vessel relative velocity changes both gap areas (dA/dt)/A = -/+ v_rel/b;
-  the pressure difference across the barrel times wall area is the barrel force, with the
-  opposite force on the vessel.
+  the paper's Appendix A), modelled as two 7.62 m network legs joined at a bottom joint.
+- Coupling: the barrel and vessel are two-sided walls of `locafsi.coupling` (weak coupling).
+  Their relative velocity changes both gap areas, (dA/dt)/A = -/+ v_rel/b, and the pressure
+  difference across each slab times its area is its force.
 - Transient: free vibration after a 1 mm barrel offset, 4 s, no damping.
 
 **Assumption.** The paper does not give a sound speed for this test, so c is a parameter:

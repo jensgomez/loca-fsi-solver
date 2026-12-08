@@ -10,13 +10,11 @@ Geometry and data (from the paper):
   water density rho = 749.7 kg/m^3
 Fluid: the two downcomer gaps form a U-tube: closed at the top (z = 0) on
 both sides and joined at the bottom (z = L), as in the potential-flow
-boundary conditions of Appendix A.  It is modelled as one MOC pipe of length
-2L: side 1 = first half, side 2 = second half.
+boundary conditions of Appendix A.  Two network legs (gap1, gap2) meet at a
+bottom joint; the barrel and vessel are walls of locafsi.coupling.
 
-Coupling (weak, explicit, once per fluid step):
-  fluid  <- (dA/dt)/A = -s * (v_B - v_V) / b   (s = +1 side 1, -1 side 2)
-  struct <- F_B = -sum_i s_i p_i w dz_i,  F_V = -F_B
-Barrel displacement is positive towards side 1.
+Coupling: weak, explicit, once per fluid step (locafsi.coupling).
+Barrel displacement is positive towards gap 1.
 
 ASSUMPTION: the paper gives no sound speed for this test; c is a parameter.
 As c -> infinity the coupled frequencies must tend to the paper's
@@ -26,7 +24,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from locafsi.moc import AcousticPipe
+from locafsi.coupling import CoupledSystem, Wall
+from locafsi.network import Joint, Leg, Network
 from locafsi.structure import LinearStructure
 
 MB, KB = 700.35e3, 17.513e9
@@ -40,44 +39,28 @@ K_STRUCT = np.array([[KV + KB, -KB], [-KB, KB]])   # dof: [vessel, barrel]
 M_STRUCT = np.diag([MV, MB])
 
 
-def _side_sign(n_per_side):
-    s = np.ones(2 * n_per_side + 1)
-    s[n_per_side + 1 :] = -1.0
-    s[n_per_side] = 0.0          # bottom node joins the two sides
-    return s
-
-
-def _node_weights(n_per_side, dz):
-    wts = np.full(2 * n_per_side + 1, dz)
-    wts[0] = wts[-1] = 0.5 * dz
-    wts[n_per_side] = dz          # half on each side; sign 0 anyway
-    return wts
-
-
 def simulate(c=1000.0, n_per_side=20, t_end=4.0, x_barrel0=1e-3):
-    """Free vibration after an initial barrel offset, weak (explicit staggered)
-    coupling: the fluid step uses the wall velocity at the start of the step,
-    then the structure is advanced with the new pressures.
+    """Free vibration after an initial barrel offset, through the general
+    network + coupling modules (weak coupling).
 
-    Returns t, x_V, x_B and the pressure history at the top of side 1.
+    Gap 1 runs from the closed top (z = 0) down to the bottom joint; gap 2
+    runs from the bottom joint up to its closed top.  Positive barrel
+    displacement moves into gap 1; positive vessel displacement moves out of
+    gap 1 and into gap 2 (both slabs move in the same +x direction).
+    Returns t, x_V, x_B and the pressure at the top of gap 1.
     """
-    pipe = AcousticPipe(2 * L, 2 * n_per_side, RHO, c)
+    gap1 = Leg("gap1", L, W * B, RHO, c)
+    gap2 = Leg("gap2", L, W * B, RHO, c)
+    joint = Joint("bottom", [("gap1", "end"), ("gap2", "start")])
+    net = Network([gap1, gap2], [joint], {}, dt=L / (n_per_side * c))
     st = LinearStructure(M_STRUCT, K_STRUCT)
     st.x[:] = [0.0, x_barrel0]
-    s = _side_sign(n_per_side)
-    area_w = W * _node_weights(n_per_side, pipe.dz)
-    dt = pipe.dt
-    n_steps = int(round(t_end / dt))
-    out = np.empty((n_steps + 1, 3))
-    out[0] = [st.x[0], st.x[1], pipe.p[0]]
-    for k in range(n_steps):
-        v_rel = st.v[1] - st.v[0]
-        pipe.step(-s * v_rel / B)
-        fb = -np.sum(s * pipe.p * area_w)
-        st.step([-fb, fb], dt)
-        out[k + 1] = [st.x[0], st.x[1], pipe.p[0]]
-    t = np.arange(n_steps + 1) * dt
-    return t, out[:, 0], out[:, 1], out[:, 2]
+    barrel = Wall("barrel", W * L, g=[0.0, 1.0], attach=[("gap1", None, +1), ("gap2", None, -1)])
+    vessel = Wall("vessel", W * L, g=[1.0, 0.0], attach=[("gap1", None, -1), ("gap2", None, +1)])
+    sys_ = CoupledSystem(net, st, [barrel, vessel])
+    t, rec = sys_.run(t_end, record=lambda s: (s.st.x[0], s.st.x[1], s.net.legs["gap1"].p[0]))
+    xv, xb, p = np.array(rec).T
+    return t, xv, xb, p
 
 
 def coupled_eigenfrequencies(c=1000.0, n_per_side=200):

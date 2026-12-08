@@ -31,7 +31,8 @@ and the live doc linked there.
 | V2.1-V2.4 | Networks: junction transmission/reflection (incl. Takeuchi 1982 penetration factor 0.65), tee with unequal sound speeds, joint loss, HDR-like 30.5 m acoustic loop (30 Hz), mass conservation | Pass |
 | V3.1, V3.2 | Two-mass barrel/vessel frequencies in air and with hydrodynamic mass (Takeuchi 1982) | Pass |
 | V3.3-V3.6 | Structure back ends: exact linear integrator (zero/first-order hold, no drift over 1000 periods, 2nd-order for smooth loads), modal = full-matrix, cantilever FE vs analytical (1e-4), Guyan reduction, implicit Newmark with gap supports; 1/24-barrel beam modal data rings at 347.3 Hz | Pass |
-| V4.2 | Coupled MOC + structure, barrel/vessel slab model (Takeuchi 1982), see `benchmarks/takeuchi1982_slab` | Pass, within 0.03% of the coupled eigen-solution |
+| V4.1 | Flexible-wall pipe: coupled fundamental vs analytical wave-speed reduction with wall inertia (two compliance levels) | Pass, within 0.3% |
+| V4.2 | Coupled MOC + structure, barrel/vessel slab model (Takeuchi 1982), see `benchmarks/takeuchi1982_slab`; runs through the general network and coupling modules | Pass, within 0.013% of the coupled eigen-solution |
 
 ## Getting started
 
