@@ -33,6 +33,9 @@ and the live doc linked there.
 | V3.3-V3.6 | Structure back ends: exact linear integrator (zero/first-order hold, no drift over 1000 periods, 2nd-order for smooth loads), modal = full-matrix, cantilever FE vs analytical (1e-4), Guyan reduction, implicit Newmark with gap supports; 1/24-barrel beam modal data rings at 347.3 Hz | Pass |
 | V4.1 | Flexible-wall pipe: coupled fundamental vs analytical wave-speed reduction with wall inertia (two compliance levels) | Pass, within 0.3% |
 | V4.2 | Coupled MOC + structure, barrel/vessel slab model (Takeuchi 1982), see `benchmarks/takeuchi1982_slab`; runs through the general network and coupling modules | Pass, within 0.013% of the coupled eigen-solution |
+| V5.1, V5.2 | HEM water table (`eos.HEMWater`, built by `scripts/build_hem_table.py`) vs IAPWS-IF97: subcooled and two-phase density, quality, isentropic sound speed; isentrope through the flash point | Pass (rho 1e-4, c 1%, h 0.05 kJ/kg) |
+| V5.3 | Edwards-type pipe blowdown (`moc.BlowdownPipe` + `moc.Break`), see `benchmarks/edwards_pipe`: front at subcooled c, closed-end plateau 2.63 MPa vs HEM p_sat 2.74 MPa, mass balance | Pass. Known limit: the MOC leg is not conservative; break outflow vs pipe mass loss differs by 12% at 100 cells, 4% at 400 (first order) |
+| V5.4 | Break that never opens = closed end | Pass |
 
 ## Getting started
 
@@ -42,4 +45,5 @@ python -m venv .venv
 pip install -e .[dev]
 pytest
 python benchmarks/takeuchi1982_slab/run_benchmark.py
+python benchmarks/edwards_pipe/run_benchmark.py
 ```
