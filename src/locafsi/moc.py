@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from typing import Callable, Union
 
+import warnings
+
 import numpy as np
 
 G = 9.80665
@@ -144,6 +146,16 @@ class AcousticPipe(Pipe):
 
 
 # ----------------------------------------------------------------------------
+#: Transient window [s] over which blowdown results are verified.  Internals loads
+#: come mostly from the first ~100 ms (subcooled decompression), which converges
+#: well; later results carry the first-order mass error of the two-phase MOC.
+LOCA_VALID_WINDOW = 0.5
+
+
+class LOCAWindowWarning(UserWarning):
+    """Results requested beyond LOCA_VALID_WINDOW."""
+
+
 class Break:
     """Break to ambient at a leg end (Stage 5).
 
@@ -288,6 +300,11 @@ class BlowdownPipe:
         return dt
 
     def run(self, t_end, record=None):
+        if t_end > LOCA_VALID_WINDOW:
+            warnings.warn(
+                f"Blowdown run to t = {t_end:.3g} s: results after {LOCA_VALID_WINDOW} s are outside the "
+                "verified window (MOC mass balance is first order once the pipe flashes; see "
+                "benchmarks/edwards_pipe). Use them with care.", LOCAWindowWarning, stacklevel=2)
         times, rec = [self.t], [record(self) if record else None]
         while self.t < t_end:
             self.step()

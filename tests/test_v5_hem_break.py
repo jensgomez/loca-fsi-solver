@@ -92,3 +92,15 @@ def test_v5_4_unopened_break_is_closed_end():
     closed, _, _, _ = _edwards(40, 0.02, right="closed")
     assert shut.break_mass_out == 0.0
     assert np.allclose(shut.p, closed.p, rtol=1e-9)
+
+
+def test_v5_5_warning_beyond_500_ms():
+    from locafsi.moc import LOCA_VALID_WINDOW, LOCAWindowWarning
+    assert LOCA_VALID_WINDOW == 0.5
+    pipe = BlowdownPipe(L, 10, A, HEM, P0, H0, right="closed")
+    with pytest.warns(LOCAWindowWarning):
+        pipe.run(0.5005)
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", LOCAWindowWarning)
+        BlowdownPipe(L, 10, A, HEM, P0, H0, right="closed").run(0.01)

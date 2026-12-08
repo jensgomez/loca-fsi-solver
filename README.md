@@ -36,6 +36,7 @@ and the live doc linked there.
 | V5.1, V5.2 | HEM water table (`eos.HEMWater`, built by `scripts/build_hem_table.py`) vs IAPWS-IF97: subcooled and two-phase density, quality, isentropic sound speed; isentrope through the flash point | Pass (rho 1e-4, c 1%, h 0.05 kJ/kg) |
 | V5.3 | Edwards-type pipe blowdown (`moc.BlowdownPipe` + `moc.Break`), see `benchmarks/edwards_pipe`: front at subcooled c, closed-end plateau 381 psia vs HEM p_sat 397 psia, mass balance | Pass. Known limit: the MOC leg is not conservative; break outflow vs pipe mass loss differs by 12% at 100 cells, 4% at 400 (first order) |
 | V5.4 | Break that never opens = closed end | Pass |
+| V5.5 | Blowdown runs past 0.5 s raise `LOCAWindowWarning` (verified window `moc.LOCA_VALID_WINDOW`) | Pass |
 
 ## Units
 
