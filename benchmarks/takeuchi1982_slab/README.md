@@ -19,8 +19,10 @@ answer is known.
   opposite force on the vessel.
 - Transient: free vibration after a 1 mm barrel offset, 4 s, no damping.
 
-**Assumption.** The paper does not give a sound speed for this test, so c is a parameter
-(1000 m/s nominal). It also does not specify the cold leg, steam generator and core legs of its
+**Assumption.** The paper does not give a sound speed for this test, so c is a parameter:
+1000 m/s nominal, plus a case at the IAPWS-IF97 value for the paper's cold-leg state
+(14.479 MPa, 285 C: 1043 m/s). The density stays at the paper's 749.7 kg/m3; IF97 gives
+753.8 kg/m3 at that state (0.55% higher, older steam tables in the paper). It also does not specify the cold leg, steam generator and core legs of its
 full 17-leg model, so this benchmark covers the vessel/barrel/downcomer subsystem only. The LOCA,
 pump and seismic transients of the paper (V4.3) need those legs and come later.
 

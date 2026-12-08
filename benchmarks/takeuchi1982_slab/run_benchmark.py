@@ -15,12 +15,27 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import model as m  # noqa: E402
 
+def _if97_sound_speed():
+    try:
+        from locafsi.eos import IF97Water
+    except ImportError:
+        return None
+    try:
+        return IF97Water().liquid_pT(14.479e6, 285 + 273.15)[1]
+    except ImportError:
+        return None
+
+
+C_IF97 = _if97_sound_speed()
+
 CASES = [  # (label, sound speed m/s, cells per side)
     ("c = 1000 m/s, 10 cells/side", 1000.0, 10),
     ("c = 1000 m/s, 20 cells/side", 1000.0, 20),
     ("c = 1000 m/s, 40 cells/side", 1000.0, 40),
     ("c = 10000 m/s (near incompressible), 20 cells/side", 1.0e4, 20),
 ]
+if C_IF97:
+    CASES.append((f"c = {C_IF97:.0f} m/s (IF97, 14.479 MPa, 285 C), 40 cells/side", C_IF97, 40))
 
 
 def main():

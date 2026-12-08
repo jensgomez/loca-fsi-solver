@@ -26,6 +26,8 @@ and the live doc linked there.
 
 | ID | Benchmark | State |
 | --- | --- | --- |
+| V0.1 | Water properties (IAPWS-IF97) at the papers' states, saturation | Pass |
+| V1.1-V1.4 | Single-leg MOC: Joukowsky valve closure, wave arrival, friction steady state, hydrostatics | Pass (exact to round-off where analytical) |
 | V3.1, V3.2 | Two-mass barrel/vessel frequencies in air and with hydrodynamic mass (Takeuchi 1982) | Pass |
 | V4.2 | Coupled MOC + structure, barrel/vessel slab model (Takeuchi 1982), see `benchmarks/takeuchi1982_slab` | Pass, within 0.03% of the coupled eigen-solution |
 

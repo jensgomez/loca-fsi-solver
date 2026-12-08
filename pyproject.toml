@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "scipy>=1.10"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "iapws>=1.5", "matplotlib>=3.7"]
 steam = ["iapws>=1.5"]
 fast = ["numba>=0.58"]
 
