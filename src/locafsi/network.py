@@ -25,6 +25,17 @@ With all K_i = 0 this is the linear junction rule
 p_J = sum(A_i R_i / c_i) / sum(A_i / c_i); otherwise p_J is found by Newton
 iteration on the monotone mass balance.
 
+Distributor (one leg end spread over several joints)
+----------------------------------------------------
+A leg end may feed several joints k with weights w_k (sum 1), e.g. a break nozzle
+entering a 2D sheet over a finite patch instead of at one lattice node.  The end
+sees the weighted pressure p_n = sum w_k p_k and its mass flow m_n splits as
+w_k m_n into joint k.  This is power-consistent (p_n m_n = sum p_k w_k m_n) and,
+with no losses at the patch joints, has the closed form
+
+    m_n = a (R_n - sum w_k S_k / Y_k) / (1 + a sum w_k^2 / Y_k),  a = rho_n A_n / Z_n
+    p_k = (S_k + w_k m_n) / Y_k,   S_k = sum_i rA_i R_i / Z_i,  Y_k = sum_i rA_i / Z_i
+
 Boundaries at free leg ends: "closed", ("pressure", p or p(t)),
 ("velocity", u or u(t)) with u the fluid velocity along the leg's +z axis
 (the same convention as locafsi.moc.Pipe).
@@ -96,13 +107,22 @@ class Joint:
     p_fixed: object = None            # constant or p(t): joint held at this pressure (reservoir)
 
 
+@dataclass
+class Distributor:
+    """Leg end ``end`` = (leg, "start"|"end") spread over ``joints`` with ``weights``."""
+    end: tuple
+    joints: List[str]
+    weights: List[float]
+
+
 Bc = Union[str, tuple]
 
 
 class Network:
     def __init__(self, legs: List[Leg], joints: List[Joint], boundaries: Dict[tuple, Bc], dt: float,
                  p0: float = 0.0, u0: Optional[Dict[str, float]] = None,
-                 adaptive: Optional[bool] = None, cfl: float = 0.9, dt_max: Optional[float] = None):
+                 adaptive: Optional[bool] = None, cfl: float = 0.9, dt_max: Optional[float] = None,
+                 distributors: List[Distributor] = ()):
         self.legs = {leg.name: leg for leg in legs}
         self.joints = list(joints)
         self.dt = float(dt)
@@ -153,6 +173,26 @@ class Network:
                 if e in used:
                     raise ValueError(f"leg end {e} used twice")
                 used[e] = j.name
+        self.distributors = list(distributors)
+        jnames = {j.name: j for j in self.joints}
+        self._dist_of = {}                   # joint name -> (distributor index, weight)
+        for d_i, d in enumerate(self.distributors):
+            if d.end in used:
+                raise ValueError(f"leg end {d.end} used twice")
+            used[d.end] = f"distributor{d_i}"
+            w = np.asarray(d.weights, float)
+            if len(w) != len(d.joints) or np.any(w < 0) or w.sum() <= 0:
+                raise ValueError("distributor weights must be non-negative, one per joint")
+            d.weights = list(w / w.sum())
+            for jn, wk in zip(d.joints, d.weights):
+                j = jnames[jn]
+                if j.p_fixed is not None or any(v > 0 for v in j.loss.values()):
+                    raise ValueError(f"distributor joint {jn!r} must have no losses and no fixed pressure")
+                if jn in self._dist_of:
+                    raise ValueError(f"joint {jn!r} in two distributors")
+                if self.legs[j.ends[0][0]].variable != self.legs[d.end[0]].variable:
+                    raise ValueError(f"distributor at {jn!r} mixes eos and constant-property legs")
+                self._dist_of[jn] = (d_i, wk)
         self.boundaries = {}
         for leg in legs:
             for end in ("start", "end"):
@@ -278,6 +318,23 @@ class Network:
                     h = hO + (p - pO) / rO
                 h_new[idx] = h
 
+        # distributors: solve the coupled patch first (closed form, see module docstring)
+        jmap = {j.name: j for j in self.joints}
+        m_dist = []
+        for d in self.distributors:
+            a_n = arrivals[d.end]
+            rA_n = a_n["rho"] * self.legs[d.end[0]].area
+            num, den = a_n["R"], 1.0
+            for jn, wk in zip(d.joints, d.weights):
+                arr = [arrivals[e] for e in jmap[jn].ends]
+                rA = np.array([a["rho"] * self.legs[n].area for a, (n, _) in zip(arr, jmap[jn].ends)])
+                Y = float(np.sum(rA / np.array([a["Z"] for a in arr])))
+                S = float(np.sum(rA * np.array([a["R"] for a in arr]) / np.array([a["Z"] for a in arr])))
+                num -= wk * S / Y
+                den += rA_n / a_n["Z"] * wk * wk / Y
+            m_dist.append(rA_n / a_n["Z"] * num / den)
+        h_joint = {}
+
         for j in self.joints:
             legs = [self.legs[n] for n, _ in j.ends]
             arr = [arrivals[e] for e in j.ends]
@@ -286,7 +343,12 @@ class Network:
             rho = np.array([a["rho"] for a in arr])
             rA = rho * np.array([leg.area for leg in legs])
             K = np.array([j.loss.get(leg.name, 0.0) for leg in legs])
-            if j.p_fixed is not None:
+            m_x = 0.0                                   # extra mass inflow from a distributor
+            if j.name in self._dist_of:
+                d_i, wk = self._dist_of[j.name]
+                m_x = wk * m_dist[d_i]
+                pj = float((np.sum(rA * R / Z) + m_x) / np.sum(rA / Z))
+            elif j.p_fixed is not None:
                 pj = float(j.p_fixed(t1) if callable(j.p_fixed) else j.p_fixed)
             else:
                 pj = float(np.sum(rA * R / Z) / np.sum(rA / Z))
@@ -299,7 +361,15 @@ class Network:
                 # legs the fluid leaves the joint through receive the mixed enthalpy
                 h_in = np.array([a["path"][0] + (pi - a["path"][1]) / a["path"][2] for a, pi in zip(arr, p_leg)])
                 m_in = np.where(v > 0, rA * v, 0.0)
-                h_j = float(np.sum(m_in * (h_in + (pj - p_leg) / rho)) / np.sum(m_in)) if m_in.sum() > 0 else None
+                num_h = float(np.sum(m_in * (h_in + (pj - p_leg) / rho)))
+                den_h = float(m_in.sum())
+                if m_x > 0:                             # distributor fluid flowing into the joint
+                    d = self.distributors[self._dist_of[j.name][0]]
+                    a_n = arrivals[d.end]
+                    num_h += m_x * (a_n["path"][0] + (pj - a_n["path"][1]) / a_n["path"][2])
+                    den_h += m_x
+                h_j = num_h / den_h if den_h > 0 else None
+                h_joint[j.name] = (h_j if h_j is not None else float(np.mean(h_in)), pj, float(np.mean(rho)))
                 for (leg, (name, end)), pi, vi, a, hi in zip(zip(legs, j.ends), p_leg, v, arr, h_in):
                     h = hi if (vi > 0 or h_j is None) else h_j + (pi - pj) / a["rho"]
                     set_end(leg, end, pi, vi, h)
@@ -307,6 +377,17 @@ class Network:
                 for (leg, (name, end)), pi, vi in zip(zip(legs, j.ends), p_leg, v):
                     set_end(leg, end, pi, vi)
             j.p = pj
+
+        for d, m_n in zip(self.distributors, m_dist):
+            leg = self.legs[d.end[0]]
+            a_n = arrivals[d.end]
+            p_n = float(sum(wk * jmap[jn].p for jn, wk in zip(d.joints, d.weights)))
+            v_n = (a_n["R"] - p_n) / a_n["Z"]
+            h = None
+            if leg.variable and v_n < 0:                # fluid leaves the patch into the leg
+                hs = [h_joint[jn] for jn in d.joints]
+                h = float(sum(wk * (hj + (p_n - pk) / rk) for (hj, pk, rk), wk in zip(hs, d.weights)))
+            set_end(leg, d.end[1], p_n, v_n, h)
 
         for (name, end), (kind, fn) in self.boundaries.items():
             leg = self.legs[name]

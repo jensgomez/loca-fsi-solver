@@ -44,6 +44,11 @@ A7.8  Beam-only: the barrel responds only to the n = 1 (cos theta) part of the
       (up to about 360 Hz, as in Takeuchi's table 2), no damping.  Keeping all
       FE modes makes the explicit (weak) coupling unstable on the coarse 8 x 7
       mesh: the high beam modes have little mass against the fluid added mass.
+A7.10 Nozzle connection: single lattice node (default, patch=None).  Option
+      patch=a spreads the nozzle over a tent-weighted patch of half-width a
+      (``network.Distributor``); the nozzle probe then reads the patch-weighted
+      pressure.  With a = 0.6 m the runs flash the downcomer to saturation and
+      blow up at 22-26 ms on 16x17, 24x25 and 32x33 (see README, finding 5).
 A7.9  Probe elevations not given in the papers: BP9102 at the top node row of the
       downcomer, KP0009 at the nozzle row, KSI010 at z = 6.0 m.
 """
@@ -54,7 +59,7 @@ import numpy as np
 from locafsi.coupling import CoupledSystem
 from locafsi.eos import HEMWater, IF97Water
 from locafsi.moc import Break
-from locafsi.network import Joint, Leg, Network
+from locafsi.network import Distributor, Joint, Leg, Network
 from locafsi.network2d import sheet_network, sheet_wall
 from locafsi.structure import LinearStructure, ModalStructure, cantilever_beam, natural_frequencies
 
@@ -71,6 +76,7 @@ NOZ_L, NOZ_D = 1.369, 0.200
 THETA_BREAK = np.pi / 2
 E_ST, NU_ST, RHO_ST = 177e9, 0.3, 7900.0
 M_RING = 13500.0
+PATCH_A = None                              # A7.10 nozzle patch half-width [m]; None = single node
 PAPER_INAIR_MODE1 = 13.36                  # Takeuchi table 2, beam model incl. vessel
 
 
@@ -92,7 +98,21 @@ def barrel_beam(n_el):
     return M, K, z
 
 
-def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False):
+def patch_weights(x, z, a, circ):
+    """Tent weights of half-width a around the nozzle centre on the (periodic) lattice."""
+    xc = THETA_BREAK * R_DC
+    w = {}
+    for i, xi in enumerate(x):
+        dx = abs((xi - xc + circ / 2) % circ - circ / 2)
+        for j, zj in enumerate(z):
+            wk = max(0.0, 1 - dx / a) * max(0.0, 1 - abs(zj - Z_NOZ) / a)
+            if wk > 1e-12:
+                w[(i, j)] = wk
+    tot = sum(w.values())
+    return {k: v / tot for k, v in w.items()}
+
+
+def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0):
     """Network, structure and walls.  n_z is chosen so that a node row lies at the nozzle."""
     h_dc, h_core = h_of(T_DC), h_of(T_CORE)
     x = np.arange(n_theta) * 2 * np.pi * R_DC / n_theta
@@ -104,7 +124,14 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False):
     # break nozzle: start = break, end = downcomer node at 90 deg
     a_noz = np.pi * NOZ_D**2 / 4
     legs.append(Leg("nozzle", NOZ_L, a_noz, None, None, eos=EOS, h0=h_dc))
-    sh.node_joint[(i_noz, j_noz)].ends.append(("nozzle", "end"))
+    if patch is None:
+        weights = {(i_noz, j_noz): 1.0}
+        sh.node_joint[(i_noz, j_noz)].ends.append(("nozzle", "end"))
+        dist = []
+    else:
+        weights = patch_weights(x, z, patch, 2 * np.pi * R_DC)
+        dist = [Distributor(("nozzle", "end"), [sh.node_joint[k].name for k in weights],
+                            list(weights.values()))]
     # lower plenum: radial legs from the bottom downcomer nodes to a central joint
     v_lp = np.pi * R_VES**2 * Z_BOT
     l_lp = R_DC
@@ -120,7 +147,8 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False):
     brk = Break(a_noz, t_open=t_open, model=model)
     c_max = max(EOS.state(P0, h_dc)[1], EOS.state(P0, h_core)[1]) * np.sqrt(2)
     dz_min = min(x[1] - x[0], z[1] - z[0])
-    net = Network(legs, joints, {("nozzle", "start"): brk}, dt=dz_min / c_max, p0=P0, adaptive=False)
+    net = Network(legs, joints, {("nozzle", "start"): brk}, dt=dt_factor * dz_min / c_max, p0=P0, adaptive=False,
+                  distributors=dist)
     # beam with a node at every sheet row; one wall per beam node (tributary rows)
     M, K, zb = barrel_beam(n_z)
     assert np.allclose(np.sort(zb), z)
@@ -139,7 +167,7 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False):
     Phi = Phi[:, :n_modes]
     gm = np.einsum("im,ij,jm->m", Phi, M, Phi)
     st = ModalStructure(f[:n_modes] * (1e3 if rigid else 1.0), gm, Phi, hold="zoh")
-    return net, st, walls, sh, dict(i_noz=i_noz, j_noz=j_noz, z=z, zb=zb)
+    return net, st, walls, sh, dict(i_noz=i_noz, j_noz=j_noz, z=z, zb=zb, patch=weights)
 
 
 def inair_frequencies(n_el=17):
@@ -147,17 +175,17 @@ def inair_frequencies(n_el=17):
     return natural_frequencies(K, M)[0]
 
 
-def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0):
+def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0, patch=PATCH_A, dt_factor=1.0):
     """Run the coupled transient.  Probes (ASSUMPTION A7.9 for elevations not given):
     BP9102 pressure at 90 deg, top of the downcomer; KP0009 pressure difference
-    downcomer - barrel interior at 90 deg, nozzle elevation; KSI010 radial barrel
+    downcomer (patch-weighted, A7.10) - barrel interior at 90 deg, nozzle elevation; KSI010 radial barrel
     displacement at 120 deg, z = z_disp ("upper middle elevation")."""
-    net, st, walls, sh, info = build(n_theta, n_z, model, rigid=rigid)
+    net, st, walls, sh, info = build(n_theta, n_z, model, rigid=rigid, patch=patch, dt_factor=dt_factor)
     R = barrel_beam.reaction * (1e6 if rigid else 1.0)
     sys_ = CoupledSystem(net, st, walls)
     i0, j0, z = info["i_noz"], info["j_noz"], info["z"]
     top = sh.node_joint[(i0, len(z) - 1)]
-    noz = sh.node_joint[(i0, j0)]
+    pw = [(sh.node_joint[k], w) for k, w in info["patch"].items()]
     core = net.legs["core"]
     zb = info["zb"]
     k_disp = int(np.argmin(abs(zb - z_disp)))
@@ -167,7 +195,7 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0
     def rec(s):
         x = s.st.x
         V, Mo = -(R @ x)
-        return (top.p, noz.p - float(np.interp(s_noz, grid, core.p)),
+        return (top.p, sum(w * jn.p for jn, w in pw) - float(np.interp(s_noz, grid, core.p)),
                 x[2 * k_disp - 2] * np.cos(np.deg2rad(120.0) - THETA_BREAK),
                 float(np.sum(s.wall_forces())), V, Mo, s.net.legs["nozzle"].p[0])
 

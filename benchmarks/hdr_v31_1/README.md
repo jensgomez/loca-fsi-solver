@@ -50,7 +50,32 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
    16 x 17 and finer are stable. A penetration-factor check gives 0.239 vs Takeuchi's 0.2905,
    which reflects the different mesh and the assumed geometry.
 
+5. Mesh and time-step study (single-node nozzle, flexible barrel, 0-100 ms; `dt` = lattice spacing / (sqrt 2 c)):
+
+   | Mesh, time step | min dp nozzle [psi] | min p top [psia] | max disp 120 deg [in] | max support shear [lbf] |
+   |---|---|---|---|---|
+   | 16 x 17, dt | -651 | 1140 | 0.0287 | 5.22e5 |
+   | 16 x 17, dt/2 | -605 | 1109 | 0.0294 | 5.12e5 |
+   | 16 x 17, dt/4 | downcomer flashes (721 psia), run diverges | | | |
+   | 24 x 25, dt | -579 | 1157 | 0.0317 | 4.85e5 |
+   | 32 x 33, dt | -547 | 1175 | 0.0298 | 4.63e5 |
+
+   The spatial study converges (nozzle dp steps of 72 then 32 psi, roughly -520 psi extrapolated, still
+   about 4x the test). The nozzle has only 4 to 8 cells at these time steps. With a finer time step
+   (about 16 nozzle cells) the HEM flashing front in the nozzle reaches the downcomer, the lattice near
+   the nozzle drops to saturation (about 720 psia at 268 C) and the run diverges.
+
+6. Spread nozzle connection (`patch=0.6`, `network.Distributor`): on 16 x 17, 24 x 25 and 32 x 33 the
+   same downcomer flashing happens at about 8 ms and the runs diverge at 22 to 26 ms. The distributor itself
+   is verified (`tests/test_v7_distributor.py`: identical to a normal junction for a symmetric tee, also
+   with a flashing break). So the HDR model is sensitive to how the nozzle inlet is resolved: once two-phase
+   fluid reaches the downcomer lattice, the fixed-step explicit coupling breaks down. In the test the
+   downcomer stays subcooled (1349 psia minimum at the top), so this is a model limit (instant HEM
+   flashing, no nonequilibrium delay) rather than physics.
+
 ## Next step
 
-A beam + shell barrel model (shell modes n >= 2 using Takeuchi's projector method) is the
+Make the solver robust to flashing reaching the downcomer (finding 5-6) before trusting finer meshes;
+options are a delayed-flashing (nonequilibrium) model in the nozzle and adaptive time stepping with
+flashed lattice legs. Then a beam + shell barrel model (shell modes n >= 2 using Takeuchi's projector method) is the
 expected fix for finding 2, and it is checked against Takeuchi's table 2 shell frequencies.
