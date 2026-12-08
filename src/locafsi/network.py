@@ -92,6 +92,7 @@ class Joint:
     ends: List[tuple]                 # (leg name, "start" | "end")
     loss: Dict[str, float] = field(default_factory=dict)   # K per leg name
     p: float = 0.0
+    p_fixed: object = None            # constant or p(t): joint held at this pressure (reservoir)
 
 
 Bc = Union[str, tuple]
@@ -173,6 +174,8 @@ class Network:
                 raise ValueError(f"joint {j.name!r} mixes eos and constant-property legs")
         for j in self.joints:
             j.p = float(np.mean([self._end_value(self.legs[n].p, e) for n, e in j.ends]))
+            if j.p_fixed is not None and not callable(j.p_fixed):
+                j.p = float(j.p_fixed)
 
     # ------------------------------------------------------------------
     @staticmethod
@@ -281,9 +284,12 @@ class Network:
             rho = np.array([a["rho"] for a in arr])
             rA = rho * np.array([leg.area for leg in legs])
             K = np.array([j.loss.get(leg.name, 0.0) for leg in legs])
-            pj = float(np.sum(rA * R / Z) / np.sum(rA / Z))
-            if np.any(K > 0):
-                pj = self._solve_joint(pj, R, Z, rA, K, rho)
+            if j.p_fixed is not None:
+                pj = float(j.p_fixed(t1) if callable(j.p_fixed) else j.p_fixed)
+            else:
+                pj = float(np.sum(rA * R / Z) / np.sum(rA / Z))
+                if np.any(K > 0):
+                    pj = self._solve_joint(pj, R, Z, rA, K, rho)
             v = self._v_in(pj, R, Z, K, rho)
             p_leg = R - Z * v
             if legs[0].variable:

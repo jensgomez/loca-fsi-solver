@@ -40,7 +40,10 @@ class Wall:
     name: str
     area: float                      # W [m^2]
     g: np.ndarray                    # structural DOF projection, x_w = g . x
-    attach: List[tuple] = field(default_factory=list)   # (leg name, node indices or None, side)
+    # (leg name, node indices or None, side): the face area W is spread over the attached
+    # nodes in proportion to length; or (leg name, nodes, factor, W_i): explicit wall
+    # area W_i for that leg, factor = side * direction cosine (2D networks)
+    attach: List[tuple] = field(default_factory=list)
     scale: float = 1.0
     p_back: float = 0.0
 
@@ -67,15 +70,21 @@ class CoupledSystem:
         # attachments with side +1 on one face and -1 on the other)
         self._maps = []
         for w in self.walls:
-            raw, covered = [], {}
-            for leg_name, nodes, side in w.attach:
+            raw, covered, parts = [], {}, []
+            for entry in w.attach:
+                leg_name, nodes, side = entry[:3]
                 leg = network.legs[leg_name]
                 dz = leg.length / leg.n
                 idx = np.arange(leg.n + 1) if nodes is None else np.asarray(nodes, int)
                 wts = _node_weights(leg.n, dz)[idx]
+                if len(entry) == 4:
+                    # explicit wall area W_i on this leg (Takeuchi 1979 eqs. 31-32); side may
+                    # carry a direction cosine
+                    parts.append((leg, idx, wts * float(entry[3]) / wts.sum(), float(side)))
+                    continue
                 raw.append((leg, idx, wts, float(side)))
                 covered[float(side)] = covered.get(float(side), 0.0) + wts.sum()
-            parts = [(leg, idx, wts * w.area / covered[side], side) for leg, idx, wts, side in raw]
+            parts += [(leg, idx, wts * w.area / covered[side], side) for leg, idx, wts, side in raw]
             self._maps.append((w, parts))
 
         # assemble per-leg linear maps (dense; legs are short):

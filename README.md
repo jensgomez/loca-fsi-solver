@@ -16,7 +16,7 @@ and the live doc linked there.
 
 | Path | Contents |
 | --- | --- |
-| `src/locafsi/` | Package: `eos`, `network`, `moc`, `bc`, `structure`, `coupling`, `loads`, `post` |
+| `src/locafsi/` | Package: `eos`, `network`, `network2d`, `moc`, `bc`, `structure`, `coupling`, `loads`, `post` |
 | `tests/` | pytest unit and verification tests (IDs follow the verification matrix, e.g. `test_v3_*`) |
 | `benchmarks/` | Input decks and digitised reference curves for paper benchmarks |
 | `references/` | Source papers (not committed if licensing forbids; see `references/README.md`) |
@@ -40,6 +40,9 @@ and the live doc linked there.
 | V5b.2 | Network eos legs (`Leg(..., eos=HEMWater(), h0=...)`) reproduce `BlowdownPipe` to round-off; splitting a leg at a joint changes nothing | Pass |
 | V5b.3 | Subcooled eos leg, acoustic limit: Joukowsky surge | Pass (1%) |
 | V5b.4 | Cold-leg break driving the Takeuchi (1982) slab model, see `benchmarks/slab_cold_leg_break`: peak barrel support load 7.95e6 lbf (converged to 0.2% between 80 and 160 cells/gap); a rigid barrel sees 2.9x the hydraulic load of the flexible one; mass error 3.5% of inventory at 160 cells | Pass |
+| V6.0a | 2D sheet lattice (`network2d.sheet_network`): closed-cavity acoustic modes incl. diagonal, lattice volume = sheet volume; without the sqrt(2) rule waves run sqrt(2) slow | Pass (0.3%) |
+| V6.0b | Flexible wall on a sheet (`network2d.sheet_wall`, rule 3b): piston mode vs k + rho c^2 W^2/V; doubles the fluid stiffness without rule 3 | Pass (0.3%) |
+| V6.2 | Fritz-Kiss cylinder in a narrow annulus (Takeuchi 1979), see `benchmarks/fritz_kiss`: lattice converges (2nd order) to thin-gap theory 17.18 Hz (test 17.0, MULTIFLEX 17.39); MOC matches the lattice to 0.15% | Pass |
 | V5.5 | Blowdown runs past 0.5 s raise `LOCAWindowWarning` (verified window `moc.LOCA_VALID_WINDOW`) | Pass |
 
 ## Units
@@ -58,4 +61,5 @@ pytest
 python benchmarks/takeuchi1982_slab/run_benchmark.py
 python benchmarks/edwards_pipe/run_benchmark.py
 python benchmarks/slab_cold_leg_break/run_benchmark.py
+python benchmarks/fritz_kiss/run_benchmark.py
 ```
