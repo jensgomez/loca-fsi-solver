@@ -160,30 +160,58 @@ class Break:
     """Break to ambient at a leg end (Stage 5).
 
     Opening area A_b(t) ramps linearly from 0 to ``area`` over ``t_open``.
-    Mass flux through the opening is the smaller of
+    The pipe-end state (p_e, h_e) is the stagnation state of the flow through
+    the opening; its mass flux G [kg/m^2 s] comes from ``model``:
 
-      * incompressible orifice flow  G = Cd sqrt(2 rho (p - p_amb)), and
-      * the HEM choked flux          G = Cd rho c  at the local (p, h)
+      "hem"        homogeneous equilibrium critical flow: isentropic nozzle
+                   expansion, G = max over throat pressures p_t >= p_amb of
+                   rho(p_t) sqrt(2 (h_e - h(p_t))).  Chokes automatically.
+      "subcooled"  max(Bernoulli to saturation, HEM):
+                   G = max(sqrt(2 rho_e (p_e - p_sat(h_e))), G_hem).  The
+                   Bernoulli-to-p_sat term approximates subcooled critical flow
+                   (Zaloudek; close to Henry-Fauske for strongly subcooled water)
+                   and gives more flow than HEM while the break sees liquid.
+      "bernoulli"  incompressible orifice to ambient, G = sqrt(2 rho_e (p_e - p_amb)),
+                   no choking (an upper bound).
 
-    and the pipe-end velocity follows from rho u A_pipe = G A_b.
+    All are multiplied by the discharge coefficient ``cd``.  The pipe end
+    itself cannot exceed the local sound speed (see ``break_end_state``).
 
     ASSUMPTION A4 (docs/PLAN.md): MULTIFLEX's own critical-flow model is not
-    documented in the papers; choking at the local HEM sound speed is the
-    simplest consistent choice for a break at the end of a constant-area leg.
+    documented in the papers; "hem" is the default because it is consistent
+    with the HEM fluid.  "subcooled" is the recommended sensitivity case for
+    loads, since lower break flow can mean lower (non-conservative) loads.
     """
 
-    def __init__(self, area, p_amb=1.0e5, t_open=0.0, cd=1.0):
+    MODELS = ("hem", "subcooled", "bernoulli")
+
+    def __init__(self, area, p_amb=1.0e5, t_open=0.0, cd=1.0, model="hem"):
+        if model not in self.MODELS:
+            raise ValueError(f"unknown break model {model!r}; choose from {self.MODELS}")
         self.area, self.p_amb, self.t_open, self.cd = float(area), float(p_amb), float(t_open), float(cd)
+        self.model = model
 
     def area_at(self, t):
         if self.t_open <= 0.0:
             return self.area
         return self.area * min(1.0, max(0.0, t / self.t_open))
 
-    def mass_flux(self, p, rho, c):
-        if p <= self.p_amb:
-            return 0.0
-        return self.cd * min(np.sqrt(2.0 * rho * (p - self.p_amb)), rho * c)
+    def flux_along_isentrope(self, eos, pg, rho, h):
+        """G for each stagnation state k on one isentrope (pg descending to p_amb)."""
+        dp_amb = np.maximum(pg - self.p_amb, 0.0)
+        if self.model == "bernoulli":
+            return self.cd * np.sqrt(2.0 * rho * dp_amb)
+        # HEM nozzle: from state k, throat at any j >= k (lower pressure, same isentrope)
+        dh = h[:, None] - h[None, :]
+        k_idx = np.arange(len(pg))
+        mask = k_idx[None, :] >= k_idx[:, None]
+        G2 = np.where(mask & (dh > 0), 2.0 * dh, 0.0) * rho[None, :] ** 2
+        G = np.sqrt(G2.max(axis=1))
+        if self.model == "subcooled":
+            p_sat = getattr(eos, "p_sat_of_h")(h)
+            sub = np.where(pg > p_sat, np.sqrt(2.0 * rho * np.maximum(pg - np.maximum(p_sat, self.p_amb), 0.0)), 0.0)
+            G = np.maximum(G, sub)
+        return self.cd * G
 
 
 class BlowdownPipe:
@@ -374,7 +402,7 @@ def break_end_state(eos, brk, Ab, A, p_c, u_c, h_c, p_floor, n_grid=200):
     rho, c, _, _ = eos.props(pg, h)
     w = 1.0 / (rho * c)
     u = u_c + np.concatenate([[0.0], np.cumsum(0.5 * (w[1:] + w[:-1]) * -np.diff(pg))])
-    G = np.array([brk.mass_flux(pk, rk, ck) for pk, rk, ck in zip(pg, rho, c)])
+    G = brk.flux_along_isentrope(eos, pg, rho, h)
     supersonic = u >= c
     k_star = int(np.argmax(supersonic)) if supersonic.any() else n_grid - 1
     resid = rho * u * A - G * Ab                             # < 0 at p_c (if u_c small)

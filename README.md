@@ -36,6 +36,10 @@ and the live doc linked there.
 | V5.1, V5.2 | HEM water table (`eos.HEMWater`, built by `scripts/build_hem_table.py`) vs IAPWS-IF97: subcooled and two-phase density, quality, isentropic sound speed; isentrope through the flash point | Pass (rho 1e-4, c 1%, h 0.05 kJ/kg) |
 | V5.3 | Edwards-type pipe blowdown (`moc.BlowdownPipe` + `moc.Break`), see `benchmarks/edwards_pipe`: front at subcooled c, closed-end plateau 381 psia vs HEM p_sat 397 psia, mass balance | Pass. Known limit: the MOC leg is not conservative; break outflow vs pipe mass loss differs by 12% at 100 cells, 4% at 400 (first order) |
 | V5.4 | Break that never opens = closed end | Pass |
+| V5b.1 | Critical-flow models on `moc.Break(model=...)`: HEM (default), subcooled (Bernoulli to p_sat or HEM, whichever is larger), Bernoulli; HEM critical flux vs independent IAPWS calculation | Pass (0.2%) |
+| V5b.2 | Network eos legs (`Leg(..., eos=HEMWater(), h0=...)`) reproduce `BlowdownPipe` to round-off; splitting a leg at a joint changes nothing | Pass |
+| V5b.3 | Subcooled eos leg, acoustic limit: Joukowsky surge | Pass (1%) |
+| V5b.4 | Cold-leg break driving the Takeuchi (1982) slab model, see `benchmarks/slab_cold_leg_break`: peak barrel support load 7.95e6 lbf (converged to 0.2% between 80 and 160 cells/gap); a rigid barrel sees 2.9x the hydraulic load of the flexible one; mass error 3.5% of inventory at 160 cells | Pass |
 | V5.5 | Blowdown runs past 0.5 s raise `LOCAWindowWarning` (verified window `moc.LOCA_VALID_WINDOW`) | Pass |
 
 ## Units
@@ -53,4 +57,5 @@ pip install -e .[dev]
 pytest
 python benchmarks/takeuchi1982_slab/run_benchmark.py
 python benchmarks/edwards_pipe/run_benchmark.py
+python benchmarks/slab_cold_leg_break/run_benchmark.py
 ```

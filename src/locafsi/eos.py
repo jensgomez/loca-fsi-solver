@@ -113,6 +113,11 @@ class HEMWater:
         np = self._np
         return np.exp(np.interp(T, self._sat["T"], self._lp))
 
+    def p_sat_of_h(self, h):
+        """Pressure at which h is saturated-liquid enthalpy (h_f increases with p)."""
+        np = self._np
+        return np.exp(np.interp(h, self._sat["hf"], self._lp))
+
     def props(self, p, h):
         np = self._np
         p = np.clip(np.asarray(p, float), self.p_min, self.p_max)

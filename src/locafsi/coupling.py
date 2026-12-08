@@ -110,13 +110,13 @@ class CoupledSystem:
         return F
 
     def step(self):
-        dt = self.net.dt
         for name, leg in self.net.legs.items():
             if name in self._R:
                 leg.area_rate[:] = self._R[name] @ self.st.v
             else:
                 leg.area_rate[:] = 0.0
         self.net.step()
+        dt = getattr(self.net, "dt_last", self.net.dt)
         f = self._f_back.copy()
         for name, Fm in self._Fm.items():
             f += Fm @ self.net.legs[name].p
@@ -126,8 +126,14 @@ class CoupledSystem:
         self.t = self.net.t
 
     def run(self, t_end, record: Optional[Callable[["CoupledSystem"], object]] = None):
-        n_steps = int(round(t_end / self.net.dt))
         times, rec = [self.t], [record(self) if record else None]
+        if getattr(self.net, "adaptive", False):
+            while self.t < t_end - 1e-12:
+                self.step()
+                times.append(self.t)
+                rec.append(record(self) if record else None)
+            return np.array(times), rec
+        n_steps = int(round(t_end / self.net.dt))
         for _ in range(n_steps):
             self.step()
             times.append(self.t)

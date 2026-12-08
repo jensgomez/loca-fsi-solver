@@ -35,11 +35,12 @@ source is integrated along each characteristic with the trapezoidal rule.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import warnings
 from typing import Callable, Dict, List, Optional, Union
 
 import numpy as np
 
-from locafsi.moc import G, _parse_bc
+from locafsi.moc import G, Break, LOCA_VALID_WINDOW, LOCAWindowWarning, _parse_bc, break_end_state
 
 
 @dataclass
@@ -52,12 +53,29 @@ class Leg:
     diameter: float = 1.0
     friction: float = 0.0
     alpha: float = np.pi / 2
+    eos: object = None                # Stage 5b: HEM leg if set (rho, c then from eos at p0, h0)
+    h0: float = None                  # initial specific enthalpy [J/kg] for an eos leg
     # filled by Network
     n: int = 0
     c_eff: float = 0.0
     p: np.ndarray = field(default=None, repr=False)
     u: np.ndarray = field(default=None, repr=False)
     area_rate: np.ndarray = field(default=None, repr=False)
+    h: np.ndarray = field(default=None, repr=False)        # eos legs only
+    rho_n: np.ndarray = field(default=None, repr=False)    # nodal density, eos legs only
+    c_n: np.ndarray = field(default=None, repr=False)      # nodal sound speed, eos legs only
+
+    @property
+    def variable(self):
+        return self.eos is not None
+
+    def mass(self):
+        """Fluid mass in the leg [kg] (eos legs; trapezoid)."""
+        dz = self.length / self.n
+        w = np.full(self.n + 1, dz)
+        w[0] = w[-1] = 0.5 * dz
+        rho = self.rho_n if self.variable else np.full(self.n + 1, self.rho)
+        return self.area * float(np.sum(w * rho))
 
     @property
     def Z(self):
@@ -81,20 +99,50 @@ Bc = Union[str, tuple]
 
 class Network:
     def __init__(self, legs: List[Leg], joints: List[Joint], boundaries: Dict[tuple, Bc], dt: float,
-                 p0: float = 0.0, u0: Optional[Dict[str, float]] = None):
+                 p0: float = 0.0, u0: Optional[Dict[str, float]] = None,
+                 adaptive: Optional[bool] = None, cfl: float = 0.9, dt_max: Optional[float] = None):
         self.legs = {leg.name: leg for leg in legs}
         self.joints = list(joints)
         self.dt = float(dt)
         self.t = 0.0
+        # adaptive time step (all-eos networks only): dt = cfl * min dz / (|u| + c),
+        # recomputed every step.  ``dt`` then only sets the grid (cells per leg).
+        # default: adaptive when every leg is an eos leg.  A fixed dt with flashed legs
+        # gives local Courant numbers << 1 and heavy interpolation diffusion (mass
+        # error ~60% at 0.3 s in the Edwards pipe, against ~10% adaptive).
+        if adaptive is None:
+            adaptive = all(leg.variable for leg in legs)
+        self.adaptive = bool(adaptive)
+        self.cfl = float(cfl)
+        self.dt_max = dt_max
+        self.dt_last = self.dt
+        if self.adaptive and not all(leg.variable for leg in legs):
+            raise ValueError("adaptive time stepping needs every leg to be an eos leg")
         self.wave_speed_adjustment = {}
+        self.break_mass_out = {}
         for leg in legs:
-            leg.n = max(1, int(round(leg.length / (leg.c * self.dt))))
-            leg.c_eff = leg.length / (leg.n * self.dt)
-            self.wave_speed_adjustment[leg.name] = leg.c_eff / leg.c - 1.0
+            if leg.variable:
+                if leg.h0 is None:
+                    raise ValueError(f"eos leg {leg.name!r} needs h0")
+                r0, c0 = leg.eos.state(float(p0), float(leg.h0))
+                leg.rho = r0 if leg.rho is None else leg.rho
+                leg.c = c0 if leg.c is None else leg.c
+                # Courant number <= 1 at the initial sound speed (no wave-speed adjustment:
+                # the eos legs use interpolated characteristics)
+                leg.n = max(1, int(np.floor(leg.length / (leg.c * self.dt) + 1e-9)))
+                leg.c_eff = leg.length / (leg.n * self.dt)
+                self.wave_speed_adjustment[leg.name] = 0.0
+            else:
+                leg.n = max(1, int(round(leg.length / (leg.c * self.dt))))
+                leg.c_eff = leg.length / (leg.n * self.dt)
+                self.wave_speed_adjustment[leg.name] = leg.c_eff / leg.c - 1.0
             g_ax = G * np.cos(leg.alpha) if abs(np.cos(leg.alpha)) > 1e-12 else 0.0
             leg.p = float(p0) - leg.rho * g_ax * leg.z
             leg.u = np.full(leg.n + 1, float((u0 or {}).get(leg.name, 0.0)))
             leg.area_rate = np.zeros(leg.n + 1)
+            if leg.variable:
+                leg.h = np.full(leg.n + 1, float(leg.h0))
+                leg.rho_n, leg.c_n, _, _ = leg.eos.props(leg.p, leg.h)
         # every leg end must be either in a joint or have a boundary
         used = {}
         for j in self.joints:
@@ -108,10 +156,21 @@ class Network:
                 key = (leg.name, end)
                 if key in used:
                     continue
-                self.boundaries[key] = _parse_bc(boundaries.get(key, "closed"))
+                bc = boundaries.get(key, "closed")
+                if isinstance(bc, Break):
+                    if not leg.variable:
+                        raise ValueError(f"break at {key} needs an eos leg")
+                    self.boundaries[key] = ("break", bc)
+                    self.break_mass_out[key] = 0.0
+                else:
+                    self.boundaries[key] = _parse_bc(bc)
         for key in boundaries:
             if key in used:
                 raise ValueError(f"leg end {key} has both a joint and a boundary")
+        for j in self.joints:
+            kinds = {self.legs[n].variable for n, _ in j.ends}
+            if len(kinds) > 1:
+                raise ValueError(f"joint {j.name!r} mixes eos and constant-property legs")
         for j in self.joints:
             j.p = float(np.mean([self._end_value(self.legs[n].p, e) for n, e in j.ends]))
 
@@ -123,65 +182,153 @@ class Network:
     def _g_axial(self, leg):
         return G * np.cos(leg.alpha) if abs(np.cos(leg.alpha)) > 1e-12 else 0.0
 
+    def _step_constant(self, leg, dt, arrivals, new):
+        rc = leg.Z
+        F = self._g_axial(leg) + (leg.friction / (2 * leg.diameter)) * leg.u * np.abs(leg.u)
+        S = -leg.rho * leg.c_eff**2 * leg.area_rate * dt
+        cp = leg.p + rc * leg.u - rc * F * dt
+        cm = leg.p - rc * leg.u + rc * F * dt
+        p_new = np.empty_like(leg.p)
+        u_new = np.empty_like(leg.u)
+        if leg.n > 1:
+            a = cp[:-2] + 0.5 * (S[:-2] + S[1:-1])
+            b = cm[2:] + 0.5 * (S[2:] + S[1:-1])
+            p_new[1:-1] = 0.5 * (a + b)
+            u_new[1:-1] = (a - b) / (2 * rc)
+        # start end: C- arrives: p - rc u = b0; inflow velocity into joint v = -u
+        arrivals[(leg.name, "start")] = dict(R=cm[1] + 0.5 * (S[1] + S[0]), Z=rc, rho=leg.rho)
+        # end end: C+ arrives: p + rc u = an; v = +u
+        arrivals[(leg.name, "end")] = dict(R=cp[-2] + 0.5 * (S[-2] + S[-1]), Z=rc, rho=leg.rho)
+        new[leg.name] = (p_new, u_new, None)
+
+    def _step_variable(self, leg, dt, arrivals, new):
+        """HEM leg: interpolated characteristics with local rho, c (as moc.BlowdownPipe)."""
+        n = leg.n
+        dz = leg.length / n
+        p, u, h, rho, c = leg.p, leg.u, leg.h, leg.rho_n, leg.c_n
+        Fn = self._g_axial(leg) + (leg.friction / (2 * leg.diameter)) * u * np.abs(u)
+        S = -rho * c**2 * leg.area_rate * dt
+
+        def foot(q, i, s):
+            j = np.clip(i - np.sign(s).astype(int), 0, n)
+            return q[i] + np.abs(s) * (q[j] - q[i])
+
+        def feet(i, lam):
+            s = np.clip(lam * dt / dz, -1.0, 1.0)
+            return [foot(q, i, s) for q in (p, u, rho, c, Fn, S, h)]
+
+        p_new, u_new, h_new = p.copy(), u.copy(), h.copy()
+        if n > 1:
+            i = np.arange(1, n)
+            pR, uR, rR, cR, FR, SR, _ = feet(i, u[i] + c[i])
+            pS, uS, rS, cS, FS, SS, _ = feet(i, u[i] - c[i])
+            ZR, ZS = rR * cR, rS * cS
+            a = pR + ZR * uR - ZR * FR * dt + 0.5 * (SR + S[i])
+            b = pS - ZS * uS + ZS * FS * dt + 0.5 * (SS + S[i])
+            u_new[i] = (a - b) / (ZR + ZS)
+            p_new[i] = a - ZR * u_new[i]
+            pO, _, rO, _, _, _, hO = feet(i, u[i])
+            h_new[i] = hO + (p_new[i] - pO) / rO
+        # ends: arriving characteristic and particle path (used when fluid leaves the leg)
+        for end, i0, sgn in (("start", np.array([0]), -1.0), ("end", np.array([n]), 1.0)):
+            lam = u[i0] + sgn * c[i0]              # C- at the start, C+ at the end
+            pf, uf, rf, cf, Ff, Sf, hf = (q[0] for q in feet(i0, lam))
+            Z = float(rf * cf)
+            # p + Z v_in = R, v_in = sgn * u
+            R = float(pf + sgn * Z * uf - Z * sgn * Ff * dt + 0.5 * (Sf + S[i0[0]]))
+            pO, _, rO, _, _, _, hO = (q[0] for q in feet(i0, np.where(sgn * u[i0] > 0, u[i0], 0.0)))
+            arrivals[(leg.name, end)] = dict(
+                R=R, Z=Z, rho=float(rho[i0[0]]),
+                foot=(float(pf), float(sgn * (uf - Ff * dt)), float(hf)),
+                path=(float(hO), float(pO), float(rO)), h_end=float(h[i0[0]]))
+        new[leg.name] = (p_new, u_new, h_new)
+
+    def _adaptive_dt(self):
+        dt = np.inf
+        for leg in self.legs.values():
+            dz = leg.length / leg.n
+            dt = min(dt, self.cfl * dz / float(np.max(np.abs(leg.u) + leg.c_n)))
+        return min(dt, self.dt_max) if self.dt_max else dt
+
     def step(self) -> None:
-        dt = self.dt
-        arrivals = {}          # (leg, end) -> R with p + Z v_in = R
+        dt = self._adaptive_dt() if self.adaptive else self.dt
+        self.dt_last = dt
+        arrivals = {}          # (leg, end) -> dict(R, Z, rho, ...) with p + Z v_in = R
         new = {}
         for leg in self.legs.values():
-            rc = leg.Z
-            F = self._g_axial(leg) + (leg.friction / (2 * leg.diameter)) * leg.u * np.abs(leg.u)
-            S = -leg.rho * leg.c_eff**2 * leg.area_rate * dt
-            cp = leg.p + rc * leg.u - rc * F * dt
-            cm = leg.p - rc * leg.u + rc * F * dt
-            p_new = np.empty_like(leg.p)
-            u_new = np.empty_like(leg.u)
-            if leg.n > 1:
-                a = cp[:-2] + 0.5 * (S[:-2] + S[1:-1])
-                b = cm[2:] + 0.5 * (S[2:] + S[1:-1])
-                p_new[1:-1] = 0.5 * (a + b)
-                u_new[1:-1] = (a - b) / (2 * rc)
-            # start end: C- arrives: p - rc u = b0; inflow velocity into joint v = -u
-            arrivals[(leg.name, "start")] = cm[1] + 0.5 * (S[1] + S[0])
-            # end end: C+ arrives: p + rc u = an; v = +u
-            arrivals[(leg.name, "end")] = cp[-2] + 0.5 * (S[-2] + S[-1])
-            new[leg.name] = (p_new, u_new)
+            if leg.variable:
+                self._step_variable(leg, dt, arrivals, new)
+            else:
+                self._step_constant(leg, dt, arrivals, new)
         t1 = self.t + dt
 
-        def set_end(leg, end, p, v_in):
-            p_new, u_new = new[leg.name]
+        def set_end(leg, end, p, v_in, h=None):
+            p_new, u_new, h_new = new[leg.name]
             idx = 0 if end == "start" else -1
             p_new[idx] = p
             u_new[idx] = -v_in if end == "start" else v_in
+            if h_new is not None:
+                if h is None:                      # isentropic change of the end node
+                    hO, pO, rO = arrivals[(leg.name, end)]["path"]
+                    h = hO + (p - pO) / rO
+                h_new[idx] = h
 
         for j in self.joints:
             legs = [self.legs[n] for n, _ in j.ends]
-            R = np.array([arrivals[e] for e in j.ends])
-            Z = np.array([leg.Z for leg in legs])
-            rA = np.array([leg.rho * leg.area for leg in legs])
+            arr = [arrivals[e] for e in j.ends]
+            R = np.array([a["R"] for a in arr])
+            Z = np.array([a["Z"] for a in arr])
+            rho = np.array([a["rho"] for a in arr])
+            rA = rho * np.array([leg.area for leg in legs])
             K = np.array([j.loss.get(leg.name, 0.0) for leg in legs])
-            rho = np.array([leg.rho for leg in legs])
             pj = float(np.sum(rA * R / Z) / np.sum(rA / Z))
             if np.any(K > 0):
                 pj = self._solve_joint(pj, R, Z, rA, K, rho)
             v = self._v_in(pj, R, Z, K, rho)
             p_leg = R - Z * v
-            for (leg, (name, end)), pi, vi in zip(zip(legs, j.ends), p_leg, v):
-                set_end(leg, end, pi, vi)
+            if legs[0].variable:
+                # mixing: inflowing legs carry their (isentropically adjusted) enthalpy to p_J;
+                # legs the fluid leaves the joint through receive the mixed enthalpy
+                h_in = np.array([a["path"][0] + (pi - a["path"][1]) / a["path"][2] for a, pi in zip(arr, p_leg)])
+                m_in = np.where(v > 0, rA * v, 0.0)
+                h_j = float(np.sum(m_in * (h_in + (pj - p_leg) / rho)) / np.sum(m_in)) if m_in.sum() > 0 else None
+                for (leg, (name, end)), pi, vi, a, hi in zip(zip(legs, j.ends), p_leg, v, arr, h_in):
+                    h = hi if (vi > 0 or h_j is None) else h_j + (pi - pj) / a["rho"]
+                    set_end(leg, end, pi, vi, h)
+            else:
+                for (leg, (name, end)), pi, vi in zip(zip(legs, j.ends), p_leg, v):
+                    set_end(leg, end, pi, vi)
             j.p = pj
 
         for (name, end), (kind, fn) in self.boundaries.items():
             leg = self.legs[name]
-            R = arrivals[(name, end)]
+            a = arrivals[(name, end)]
+            R, Z = a["R"], a["Z"]
             sgn = -1.0 if end == "start" else 1.0        # v_in = sgn * u
             if kind == "velocity":
                 v_in = sgn * fn(t1)
-                set_end(leg, end, R - leg.Z * v_in, v_in)
-            else:
+                set_end(leg, end, R - Z * v_in, v_in)
+            elif kind == "pressure":
                 p = fn(t1)
-                set_end(leg, end, p, (R - p) / leg.Z)
+                set_end(leg, end, p, (R - p) / Z)
+            else:                                          # break
+                brk = fn
+                Ab = brk.area_at(t1)
+                pf, vf, hf = a["foot"]
+                st = break_end_state(leg.eos, brk, Ab, leg.area, pf, vf, hf, getattr(leg.eos, "p_min", 1e3))
+                if st is None:                             # not open, or no driving pressure
+                    set_end(leg, end, R, 0.0)
+                else:
+                    pe, ve, he = st
+                    set_end(leg, end, pe, ve, he)
+                    re = float(leg.eos.props(pe, he)[0])
+                    self.break_mass_out[(name, end)] += re * ve * leg.area * dt
 
         for leg in self.legs.values():
-            leg.p, leg.u = new[leg.name]
+            leg.p, leg.u, h_new = new[leg.name]
+            if leg.variable:
+                leg.h = h_new
+                leg.rho_n, leg.c_n, _, _ = leg.eos.props(leg.p, leg.h)
         self.t = t1
 
     @staticmethod
@@ -210,8 +357,17 @@ class Network:
         return pj
 
     def run(self, t_end: float, record: Optional[Callable[["Network"], object]] = None):
-        n_steps = int(round(t_end / self.dt))
+        if self.break_mass_out and t_end > LOCA_VALID_WINDOW:
+            warnings.warn(f"Network blowdown run to t = {t_end:.3g} s: results after {LOCA_VALID_WINDOW} s are "
+                          "outside the verified window.", LOCAWindowWarning, stacklevel=2)
         times, rec = [self.t], [record(self) if record else None]
+        if self.adaptive:
+            while self.t < t_end - 1e-12:
+                self.step()
+                times.append(self.t)
+                rec.append(record(self) if record else None)
+            return np.array(times), rec
+        n_steps = int(round(t_end / self.dt))
         for _ in range(n_steps):
             self.step()
             times.append(self.t)
@@ -222,6 +378,8 @@ class Network:
         """Acoustic mass perturbation sum A (p / c^2) dz (trapezoid) [kg], for conservation checks."""
         tot = 0.0
         for leg in self.legs.values():
+            if leg.variable:
+                continue
             dz = leg.length / leg.n
             w = np.full(leg.n + 1, dz)
             w[0] = w[-1] = 0.5 * dz
