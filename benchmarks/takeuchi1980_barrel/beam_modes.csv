@@ -1,0 +1,10 @@
+# Takeuchi & DeSanto, Nucl. Eng. Des. 59 (1980) 339, Table 1: beam structural data for the 1/24-scale core barrel
+# Reduced modal data (WECAN) at 5 axial mass points, top (row 1) to bottom (row 5).
+# Columns: mode 1..5.  First line frequency [Hz], second generalized mass [kg], then mode shapes.
+347.31,1823.9,4003.9,4935.4,6259.2
+7.0505,5.9607,4.9156,13.3033,4.0288
+0.067406,0.30415,0.53169,-0.62078,0.77233
+0.23359,0.81786,1.0,-0.78213,0.51924
+0.455898,1.0,0.31598,0.51921,-0.79065
+0.72431,0.66506,-0.68338,0.91928,0.34447
+1.0,-0.05305,-0.40878,-0.26118,0.52530
