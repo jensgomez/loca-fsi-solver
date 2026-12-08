@@ -1,7 +1,7 @@
 # Edwards-type pipe blowdown (Stage 5, V5.3)
 
-Single 4.096 m pipe, D = 73.2 mm, water at 7 MPa / 502 K, closed at the left, instant full-area
-break to 0.1 MPa at the right (the Edwards & O'Brien 1970 configuration). Solved with the
+Single 161.3 in pipe, D = 2.882 in, water at 1015 psia / 444 F, closed at the left, instant full-area
+break to 14.5 psia at the right (the Edwards & O'Brien 1970 configuration). Solved with the
 MULTIFLEX-style MOC leg `locafsi.moc.BlowdownPipe` using HEM water (`locafsi.eos.HEMWater`).
 
 The break end state lies on the outgoing simple wave from the interior state, integrated exactly
@@ -9,8 +9,8 @@ through the flash point (`moc.break_end_state`). It is either the subsonic match
 flow, or choked at u = c (HEM). A linearised impedance (rho c of the liquid) would cap the exit
 velocity at a few m/s and choke the pipe far too early.
 
-Results: see `results.md` and `edwards_pressure.png`. The closed end drops to about 2.63 MPa
-(HEM p_sat(502 K) = 2.74 MPa), holds until about 0.17 s and is near ambient by 0.5 s.
+Results: see `results.md` and `edwards_pressure.png`. The closed end drops to about 381 psia
+(HEM p_sat(444 F) = 397 psia), holds until about 0.17 s and is near ambient by 0.5 s.
 
 ## Known limitation: mass conservation
 

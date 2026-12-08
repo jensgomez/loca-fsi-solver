@@ -28,14 +28,14 @@ def _if97_sound_speed():
 
 C_IF97 = _if97_sound_speed()
 
-CASES = [  # (label, sound speed m/s, cells per side)
-    ("c = 1000 m/s, 10 cells/side", 1000.0, 10),
-    ("c = 1000 m/s, 20 cells/side", 1000.0, 20),
-    ("c = 1000 m/s, 40 cells/side", 1000.0, 40),
-    ("c = 10000 m/s (near incompressible), 20 cells/side", 1.0e4, 20),
+CASES = [  # (label, sound speed m/s internally, cells per side)
+    ("c = 3281 ft/s, 10 cells/side", 1000.0, 10),
+    ("c = 3281 ft/s, 20 cells/side", 1000.0, 20),
+    ("c = 3281 ft/s, 40 cells/side", 1000.0, 40),
+    ("c = 32808 ft/s (near incompressible), 20 cells/side", 1.0e4, 20),
 ]
 if C_IF97:
-    CASES.append((f"c = {C_IF97:.0f} m/s (IF97, 14.479 MPa, 285 C), 40 cells/side", C_IF97, 40))
+    CASES.append((f"c = {C_IF97 / 0.3048:.0f} ft/s (IF97, 2100 psia, 545 F), 40 cells/side", C_IF97, 40))
 
 
 def main():
@@ -67,8 +67,8 @@ def main():
         "| --- | --- | --- | --- |",
         f"| In-air mode 1 | {m.PAPER_IN_AIR_HZ[0]} | {air[0]:.3f} | {100*(air[0]/m.PAPER_IN_AIR_HZ[0]-1):+.2f}% |",
         f"| In-air mode 2 | {m.PAPER_IN_AIR_HZ[1]} | {air[1]:.3f} | {100*(air[1]/m.PAPER_IN_AIR_HZ[1]-1):+.2f}% |",
-        f"| In-water mode 1 (c = 1e6 m/s) | {m.PAPER_IN_WATER_HZ[0]} | {inc[0]:.3f} | {100*(inc[0]/m.PAPER_IN_WATER_HZ[0]-1):+.2f}% |",
-        f"| In-water mode 2 (c = 1e6 m/s) | {m.PAPER_IN_WATER_HZ[1]} | {inc[1]:.3f} | {100*(inc[1]/m.PAPER_IN_WATER_HZ[1]-1):+.2f}% |",
+        f"| In-water mode 1 (c = 3.3e6 ft/s) | {m.PAPER_IN_WATER_HZ[0]} | {inc[0]:.3f} | {100*(inc[0]/m.PAPER_IN_WATER_HZ[0]-1):+.2f}% |",
+        f"| In-water mode 2 (c = 3.3e6 ft/s) | {m.PAPER_IN_WATER_HZ[1]} | {inc[1]:.3f} | {100*(inc[1]/m.PAPER_IN_WATER_HZ[1]-1):+.2f}% |",
         "",
         "## Check 2: coupled MOC time integration against the coupled eigen-solution",
         "",
@@ -81,7 +81,7 @@ def main():
     lines += [
         "",
         "Compressibility lowers the out-of-phase mode from about 19.7 Hz (hydrodynamic mass,",
-        "incompressible) to about 17.2 Hz at c = 1000 m/s, while the in-phase mode stays at 7.53 Hz.",
+        "incompressible) to about 17.2 Hz at c = 3281 ft/s, while the in-phase mode stays at 7.53 Hz.",
         "This is the qualitative finding of the paper: the hydrodynamic-mass method misrepresents",
         "the out-of-phase response once fluid compression matters.",
     ]
@@ -98,10 +98,10 @@ def main():
     for label in (CASES[2][0], CASES[3][0]):
         t, r, p = hist[label]
         k = t <= 0.5
-        ax[0].plot(t[k], 1e3 * r[k], lw=1, label=label)
-        ax[1].plot(t[k], 1e-5 * p[k], lw=1, label=label)
-    ax[0].set_ylabel("Barrel - vessel displacement [mm]")
-    ax[1].set_ylabel("Pressure, top of gap 1 [bar]")
+        ax[0].plot(t[k], r[k] / 0.0254, lw=1, label=label)
+        ax[1].plot(t[k], p[k] / 6894.757293168, lw=1, label=label)
+    ax[0].set_ylabel("Barrel - vessel displacement [in]")
+    ax[1].set_ylabel("Pressure, top of gap 1 [psi]")
     ax[1].set_xlabel("Time [s]")
     ax[0].legend(fontsize=8)
     ax[0].set_title("V4.2: Takeuchi (1982) slab model, free vibration from 1 mm barrel offset")
