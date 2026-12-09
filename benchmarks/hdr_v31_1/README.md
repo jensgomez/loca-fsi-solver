@@ -126,6 +126,28 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
    | 24 x 25 | 1154 | -548 | 217 | 0.021 at 16 ms | 0.029 | 4.56e5 | 2.31e7 |
    | 24 x 25, 2% damping | 1154 | -548 | 209 | 0.021 at 16 ms | 0.027 | 4.55e5 | 2.21e7 |
 
+10. Beam + shell barrel (`simulate(..., shell=(0, 2, 3, 4))`, assumption A7.15, `locafsi.shell`). Thin-shell
+    (Love) modes per harmonic, clamped top, simply supported bottom, 7 modes per harmonic. In-air n = 2, 3, 4
+    lowest modes 48.6, 34.7, 47.3 Hz against Takeuchi's 60.3, 40.9, 47.4 Hz (his Guyan-reduced WECAN model is
+    stiffer). Our n = 0 modes (80 Hz ring/axial, then 331, 527 Hz near the 599 Hz ring frequency) do not match his
+    201-404 Hz list, which looks like an artefact of his radial-only reduction. Interior water adds rho R / n
+    for n >= 2 (n = 2 first mode 28.5 Hz in water). A first version diverged at 22 ms: the n = 0 walls carried the full
+    1595 psia on unequal inner and outer areas; the shell walls now see only pressure changes (`p_back = P0`).
+    Plot: `hdr_shell_vs_test.png` (dp shown as a 5 ms running average).
+
+    | Case | min p top 0-20 ms [psia] | min dp [psi] | min dp, 5 ms avg [psi] | first disp peak [in] | max disp [in] | max shear [lbf] | max moment [in-lbf] |
+    |---|---|---|---|---|---|---|---|
+    | HDR test (read from figs) | 1349 | -131 | -131 | 0.035 at 20 ms | 0.035 | | |
+    | MULTIFLEX pre-test | 1291 | -290 | | | 0.039 | | |
+    | beam only, 32 x 33 | 1218 | -546 | -366 | 0.019 at 16 ms | 0.027 at 46 ms | 4.25e5 | 2.24e7 |
+    | beam + shell, 32 x 33 | 1255 | -543 | -342 | 0.026 at 16 ms | 0.032 at 43 ms | 4.25e5 | 2.23e7 |
+    | beam + shell, 24 x 25 | 1184 | -548 | -390 | 0.030 at 16 ms | 0.032 at 43 ms | 4.74e5 | 2.37e7 |
+    | beam + shell, 16 x 17, no interior water | 1154 | -614 | -326 | 0.025 at 16 ms | 0.027 at 42 ms | 4.93e5 | 2.19e7 |
+
+    The shell modes improve the barrel displacement: the first peak rises from 0.019 to 0.026-0.030 in (test 0.035),
+    and the trace now swings negative near 70 ms as in the test. They hardly change the nozzle dp (5 ms average
+    -340 to -390 psi, MULTIFLEX -290, test -131) or the support loads (n != 1 modes carry no net shear or moment).
+
 ## Next step
 
 Make the solver robust to flashing reaching the downcomer (finding 5-6) before trusting finer meshes;

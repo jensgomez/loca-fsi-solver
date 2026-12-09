@@ -48,6 +48,7 @@ and the live doc linked there.
 | V7.1 | HDR V31.1 blowdown, beam-only barrel, see `benchmarks/hdr_v31_1`: wave timing and barrel displacement (0.032 vs 0.035 in) match the test; nozzle dp overpredicted 2-5x (beam-only rigidity, nozzle junction); FSI cuts support shear 4x vs rigid | Partial (beam+shell needed) |
 | V7.2 | `network.Distributor` (one leg end spread over several joints): symmetric tee identical to a normal junction, incl. flashing break; patch mass balance and power-consistent pressure. In HDR the spread nozzle makes the downcomer flash and the run diverge (see `benchmarks/hdr_v31_1`, findings 5-6) | Pass (solver); HDR open |
 | V7.3 | `Network(flash_guard=...)` raises `FlashingWarning` when two-phase fluid reaches a guarded leg (HDR guards the downcomer; flashing there is outside the verified range, see `benchmarks/hdr_v31_1` finding 7) | Pass |
+| V7.4 | Thin-shell modes per harmonic (`locafsi.shell`): SS-SS vs Donnell (n = 6-10, 5%), long-cylinder ring mode, mesh convergence, HDR n = 2-4 vs Takeuchi table 2 (25%); HDR beam + shell barrel improves the displacement (0.032 vs 0.035 in test), nozzle dp still about 2.5x the test (see `benchmarks/hdr_v31_1` finding 10) | Pass |
 
 ## Units
 

@@ -62,6 +62,17 @@ A7.13 Nozzle cell cap (option nozzle_cells, default None = cells set by the
       finding 9).
 A7.14 Structural damping: modal damping ratio zeta (default 0, as in the
       pre-test comparison; 1-2% studied as a sensitivity).
+A7.15 Shell modes (option shell=(0, 2, 3, 4)): the barrel's n != 1 radial
+      modes from a thin-shell (Love) semi-analytic FE model (locafsi.shell),
+      clamped at the top, simply supported at the bottom (Takeuchi sec. 3.3),
+      with the 13 500 kg ring moving axially at the bottom; shell_modes modes
+      per harmonic (7 as in Takeuchi table 2).  The beam keeps n = 1 (projector
+      method, sec. 3.4: the harmonics are orthogonal for an axisymmetric
+      cylinder).  Each harmonic couples to every downcomer leg of a row with
+      cos(n (theta - 90 deg)); n = 0 also changes the barrel-interior (core)
+      leg area.  interior_mass=True adds the interior water as an incompressible
+      added mass rho R / n per unit area for n >= 2 (Takeuchi's 1D barrel interior
+      has no such term; he tuned SRATIO instead).
 A7.9  Probe elevations not given in the papers: BP9102 at the top node row of the
       downcomer, KP0009 at the nozzle row, KSI010 at z = 6.0 m.
 """
@@ -74,6 +85,8 @@ from locafsi.eos import HEMWater, IF97Water
 from locafsi.moc import Break
 from locafsi.network import Distributor, Joint, Leg, Network
 from locafsi.network2d import sheet_network, sheet_wall
+from locafsi.coupling import Wall
+from locafsi.shell import shell_modes
 from locafsi.structure import LinearStructure, ModalStructure, cantilever_beam, natural_frequencies
 
 EOS = HEMWater()
@@ -127,7 +140,8 @@ def patch_weights(x, z, a, circ):
 
 
 def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0,
-          nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0):
+          nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
+          shell=None, shell_n_modes=7, interior_mass=True):
     """Network, structure and walls.  n_z is chosen so that a node row lies at the nozzle."""
     h_dc, h_core = h_of(T_DC), h_of(T_CORE)
     x = np.arange(n_theta) * 2 * np.pi * R_DC / n_theta
@@ -171,7 +185,10 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, 
     M, K, zb = barrel_beam(n_z)
     assert np.allclose(np.sort(zb), z)
     walls = []
-    ndof = M.shape[0]
+    ndof_b = M.shape[0]
+    harmonics = tuple(shell or ())
+    nn = n_z + 1                                       # shell nodes 0..n_z (node 0 at the top)
+    ndof = ndof_b + len(harmonics) * nn
     for k in range(1, n_z + 1):                       # free nodes 1..n_z (node 0 clamped)
         zk = zb[k]
         lo = zk - 0.5 * (z[1] - z[0]) - 1e-9
@@ -181,11 +198,59 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, 
         walls.append(sheet_wall(f"barrel{k}", sh, g, side=1.0,
                                 cosine=lambda xm, ym: np.cos(xm / R_DC - THETA_BREAK),
                                 select=lambda gm, lo=lo, hi=hi: lo <= gm["ym"] < hi))
-    f, Phi = natural_frequencies(K, M)
-    Phi = Phi[:, :n_modes]
-    gm = np.einsum("im,ij,jm->m", Phi, M, Phi)
-    st = ModalStructure(f[:n_modes] * (1e3 if rigid else 1.0), gm, Phi, zeta=zeta, hold="zoh")
-    return net, st, walls, sh, dict(i_noz=i_noz, j_noz=j_noz, z=z, zb=zb, patch=weights)
+    f, Phi_b = natural_frequencies(K, M)
+    Phi_b = Phi_b[:, :n_modes]
+    freqs = list(f[:n_modes])
+    gms = list(np.einsum("im,ij,jm->m", Phi_b, M, Phi_b))
+    blocks = [Phi_b]
+    shell_info = {}
+    rho_core = IF97Water().liquid_pT(P0, T_CORE)[0]
+    core = net.legs["core"]
+    for h_i, n in enumerate(harmonics):
+        ma = rho_core * R_IN / n if (interior_mass and n >= 2) else 0.0
+        fs, gs, Ws = shell_modes(R_MID, T_WALL, Z_TOP - Z_BOT, E_ST, NU_ST, RHO_ST, n, n_z,
+                                 added_mass=ma, n_modes=shell_n_modes, end_ring_mass=M_RING)
+        shell_info[n] = fs
+        freqs += list(fs)
+        gms += list(gs)
+        blocks.append(Ws)
+        off = ndof_b + h_i * nn
+        for k in range(1, n_z):                       # W = 0 at the clamped top and the simple bottom
+            zk = zb[k]
+            lo = zk - 0.5 * (z[1] - z[0]) - 1e-9
+            hi = zk + 0.5 * (z[1] - z[0]) - 1e-9
+            g = np.zeros(ndof)
+            g[off + k] = 1.0
+            wl = sheet_wall(f"shell{n}_{k}", sh, g, side=1.0, area=2 * np.pi * R_OUT * (z[1] - z[0]),
+                            cosine=lambda xm, ym, n=n: np.cos(n * (xm / R_DC - THETA_BREAK)),
+                            select=lambda gm, lo=lo, hi=hi: lo <= gm["ym"] < hi)
+            wl.p_back = P0          # initial state is in equilibrium: only pressure changes load the shell
+            walls.append(wl)
+        if n == 0:                                    # breathing changes the barrel-interior volume
+            dzc = core.length / core.n
+            for i in range(core.n + 1):
+                zc = Z_BOT + i * dzc
+                a, b = max(zc - 0.5 * dzc, Z_BOT), min(zc + 0.5 * dzc, Z_TOP)
+                if b <= a:
+                    continue
+                g = np.zeros(ndof)
+                zz = Z_TOP - np.clip(zc, Z_BOT, Z_TOP)     # distance from the top: shell node coordinate
+                s_k = zz / ((Z_TOP - Z_BOT) / n_z)
+                k0 = min(int(np.floor(s_k)), n_z - 1)
+                wgt = s_k - k0
+                g[off + k0] += 1 - wgt
+                g[off + k0 + 1] += wgt
+                area = 2 * np.pi * R_IN * (b - a)
+                walls.append(Wall(f"shell0_core{i}", area, g, attach=[("core", [i], -1.0, area)], p_back=P0))
+    Phi = np.zeros((ndof, len(freqs)))
+    Phi[:ndof_b, :n_modes] = Phi_b
+    col = n_modes
+    for h_i, Ws in enumerate(blocks[1:]):
+        Phi[ndof_b + h_i * nn: ndof_b + (h_i + 1) * nn, col:col + Ws.shape[1]] = Ws
+        col += Ws.shape[1]
+    st = ModalStructure(np.array(freqs) * (1e3 if rigid else 1.0), np.array(gms), Phi, zeta=zeta, hold="zoh")
+    return net, st, walls, sh, dict(i_noz=i_noz, j_noz=j_noz, z=z, zb=zb, patch=weights, ndof_b=ndof_b,
+                                    harmonics=harmonics, nn=nn, shell_freqs=shell_info)
 
 
 def inair_frequencies(n_el=17):
@@ -194,14 +259,16 @@ def inair_frequencies(n_el=17):
 
 
 def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0, patch=PATCH_A, dt_factor=1.0,
-             nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0):
+             nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
+             shell=None, shell_n_modes=7, interior_mass=True):
     """Run the coupled transient.  Probes (ASSUMPTION A7.9 for elevations not given):
     BP9102 pressure at 90 deg, top of the downcomer; KP0009 pressure difference
     downcomer (patch-weighted, A7.10) - barrel interior at 90 deg, nozzle elevation; KSI010 radial barrel
     displacement at 120 deg, z = z_disp ("upper middle elevation")."""
     net, st, walls, sh, info = build(n_theta, n_z, model, rigid=rigid, patch=patch, dt_factor=dt_factor,
                                   nozzle_k=nozzle_k, nozzle_f=nozzle_f,
-                                  nozzle_cells=nozzle_cells, zeta=zeta)
+                                  nozzle_cells=nozzle_cells, zeta=zeta,
+                                  shell=shell, shell_n_modes=shell_n_modes, interior_mass=interior_mass)
     R = barrel_beam.reaction * (1e6 if rigid else 1.0)
     sys_ = CoupledSystem(net, st, walls)
     i0, j0, z = info["i_noz"], info["j_noz"], info["z"]
@@ -213,16 +280,22 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0
     s_noz = (z[j0] - Z_BOT) / core.length
     grid = np.linspace(0, 1, core.n + 1)
 
+    nb, nn = info["ndof_b"], info["nn"]
+    th = np.deg2rad(120.0) - THETA_BREAK
+    n_beam_walls = n_z
+
     def rec(s):
         x = s.st.x
-        V, Mo = -(R @ x)
+        V, Mo = -(R @ x[:nb])
+        d_beam = x[2 * k_disp - 2] * np.cos(th)
+        d_shell = sum(x[nb + h * nn + k_disp] * np.cos(n * th) for h, n in enumerate(info["harmonics"]))
         return (top.p, sum(w * jn.p for jn, w in pw) - float(np.interp(s_noz, grid, core.p)),
-                x[2 * k_disp - 2] * np.cos(np.deg2rad(120.0) - THETA_BREAK),
-                float(np.sum(s.wall_forces())), V, Mo, s.net.legs["nozzle"].p[0])
+                d_beam + d_shell, float(np.sum(s.wall_forces()[:n_beam_walls])), V, Mo,
+                s.net.legs["nozzle"].p[0], d_shell)
 
     t, r = sys_.run(t_end, record=rec)
     r = np.array(r)
     return dict(t=t, p_top90=r[:, 0], dp_noz90=r[:, 1], disp_120=r[:, 2], F_hyd=r[:, 3],
-                V_support=r[:, 4], M_support=r[:, 5], p_break=r[:, 6],
+                V_support=r[:, 4], M_support=r[:, 5], p_break=r[:, 6], disp_120_shell=r[:, 7],
                 break_out=net.break_mass_out[("nozzle", "start")], z_disp=zb[k_disp],
                 flash_time=net.flash_time)
