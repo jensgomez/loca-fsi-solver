@@ -67,6 +67,7 @@ class Leg:
     eos: object = None                # Stage 5b: HEM leg if set (rho, c then from eos at p0, h0)
     h0: float = None                  # initial specific enthalpy [J/kg] for an eos leg
     c_scale: float = 1.0              # eos legs: multiply the eos sound speed (2D network rule 2: sqrt 2)
+    n_max: int = None                 # eos legs: cap on the cell count (coarser = more numerical dissipation)
     # filled by Network
     n: int = 0
     c_eff: float = 0.0
@@ -160,6 +161,8 @@ class Network:
                 # Courant number <= 1 at the initial sound speed (no wave-speed adjustment:
                 # the eos legs use interpolated characteristics)
                 leg.n = max(1, int(np.floor(leg.length / (leg.c * self.dt) + 1e-9)))
+                if leg.n_max is not None:
+                    leg.n = max(1, min(leg.n, int(leg.n_max)))   # Courant < 1: interpolated, stable
                 leg.c_eff = leg.length / (leg.n * self.dt)
                 self.wave_speed_adjustment[leg.name] = 0.0
             else:

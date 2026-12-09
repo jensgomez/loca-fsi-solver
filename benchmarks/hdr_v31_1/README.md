@@ -91,7 +91,7 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
    changes continuously during flashing, plus a joint model for choked two-phase flow.
 
 8. Nozzle losses (option 1, assumption A7.12): inlet loss K = 0.5 at the downcomer/nozzle joint plus Darcy
-   friction f = 0.015 in the nozzle (`simulate(..., nozzle_k=0.5, nozzle_f=0.015)`; default off).
+   friction f = 0.015 in the nozzle (now the default, see finding 9).
    Plot: `hdr_nozzle_losses.png`.
 
    | Case | flashing | min dp nozzle [psi] | min p top [psia] | max disp [in] | max shear [lbf] | max moment [in-lbf] |
@@ -109,6 +109,22 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
    The mesh results agree closely, and the minimum dp is set by early spikes (the smoother envelope is
    about -400 to -450 psi). The dt/4 run is still an outlier: noisy in 5-25 ms while the nozzle is
    two-phase, then larger amplitudes (0.037 in, 6.7e5 lbf). Break mass in 100 ms is about 410 lbm in all cases.
+
+9. Baseline update and damping (Jerald, items 1-2). Nozzle losses are now the default. A fixed coarse
+   nozzle (Takeuchi's "increased numerical dissipation") was tried with `nozzle_cells` and dropped: a 4-cell
+   cap flashes the downcomer on 24 x 25 at 13.4 ms, a 6-cell cap on 32 x 33 at 14.1 ms, while letting the
+   time step set the nozzle cells (4, 6 and about 8 cells) is stable on all three meshes. The downcomer near
+   the nozzle runs close to saturation, so small changes in the nozzle can tip it over; the flashing guard
+   flags any such run. Modal damping of 1% and 2% (`zeta`) changes almost nothing: displacement
+   0.029 -> 0.028 -> 0.027 in, dp and support shear unchanged. Comparison: `hdr_baseline_vs_test.png`.
+
+   | Case | min p top 0-20 ms [psia] | min dp [psi] | max dp [psi] | first displacement peak [in] | max disp [in] | max shear [lbf] | max moment [in-lbf] |
+   |---|---|---|---|---|---|---|---|
+   | HDR test (read from figs) | 1349 | -131 | 94 | 0.035 at 20 ms | 0.035 | | |
+   | MULTIFLEX pre-test | 1291 | -290 | | | 0.039 | | |
+   | 32 x 33 | 1218 | -546 | 133 | 0.019 at 16 ms | 0.027 | 4.25e5 | 2.24e7 |
+   | 24 x 25 | 1154 | -548 | 217 | 0.021 at 16 ms | 0.029 | 4.56e5 | 2.31e7 |
+   | 24 x 25, 2% damping | 1154 | -548 | 209 | 0.021 at 16 ms | 0.027 | 4.55e5 | 2.21e7 |
 
 ## Next step
 
