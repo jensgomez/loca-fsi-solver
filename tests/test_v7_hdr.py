@@ -55,3 +55,27 @@ def test_v7_3_short_coupled_run():
     assert r["disp_120"].max() > 0          # barrel pulled towards the break side
     bound = (m.P0 - 1e5) * 2 * m.R_OUT * (m.Z_TOP - m.Z_BOT)
     assert np.max(np.abs(r["V_support"])) < bound
+
+
+def test_v7_4_vessel_barrel_beam_frequencies():
+    """A7.22: in-air modes of the combined vessel + barrel beam vs Au-Yang et al. (1983) table 2."""
+    m = _model()
+    from locafsi.structure import natural_frequencies
+    M, K, zv, ix = m.vessel_barrel_beam(17, water=False)
+    f, Phi = natural_frequencies(K, M)
+    assert f[0] == pytest.approx(14.76, rel=0.03)         # barrel cantilever
+    assert f[1] == pytest.approx(16.75, rel=0.03)         # vessel mode (cover mass share calibrated to this)
+    assert np.allclose(M, M.T) and np.allclose(K, K.T)
+    # the barrel clamped to ground is stiffer than the barrel hanging in the flexible vessel
+    Mb, Kb, _ = m.barrel_beam(17, water=False)
+    fb = natural_frequencies(Kb, Mb)[0]
+    assert f[0] < fb[0] < 1.1 * f[0]
+
+
+def test_v7_4_vessel_moves_away_from_break():
+    m = _model()
+    r = m.simulate(0.012, 16, 17, shell=(0, 2, 3, 4), areas="full")
+    assert r["disp_vessel_noz"][0] == 0.0 and r["disp_120"][0] == pytest.approx(0.0, abs=1e-9)
+    assert r["disp_vessel_noz"][-1] < -5e-5              # vessel towards 270 deg
+    assert r["disp_120"][-1] > 2e-4                      # barrel towards the nozzle relative to the vessel
+    assert r["disp_vessel_hoop"][-1] > 0                 # vessel contracts as the downcomer depressurizes

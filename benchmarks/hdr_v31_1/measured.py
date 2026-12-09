@@ -67,3 +67,20 @@ BP8302_TEST_DROP = np.array([[0.0, 0.0], [0.010, 0.0], [0.020, -1.0], [0.030, -3
 # Cross-check (Wolf fig. 23): KP0009 = BP9109 - BP8301; at 10-20 ms 99.5 - 108 = -8.5 bar vs KP0009 -9 bar.
 BP8301_TEST = np.array([[0.0, 108.5], [0.010, 108.3], [0.020, 107.5], [0.030, 104.5], [0.040, 101.0],
                         [0.050, 97.5], [0.060, 95.5], [0.070, 94.0], [0.080, 93.0], [0.090, 91.0], [0.100, 88.0]])
+
+# Wolf (1982) fig. 28: outside vessel displacement below the break nozzle, V31.1 [s, mm], read from the
+# figure (about +-0.05 mm).  BS0106 is on the nozzle side (90 deg), BS0108 opposite (270 deg); positive =
+# outwards.  Both move towards 270 deg; the half difference is the beam-type translation.
+BS0106_TEST = np.array([[0.0, 0.0], [0.005, 0.0], [0.010, -0.35], [0.015, -0.50], [0.020, -0.65], [0.025, -0.75],
+                        [0.030, -1.00], [0.033, -1.07], [0.040, -1.00], [0.045, -1.00], [0.050, -0.92],
+                        [0.055, -0.93], [0.060, -0.80], [0.065, -0.55], [0.070, -0.40], [0.073, -0.38],
+                        [0.080, -0.60], [0.090, -0.57], [0.100, -0.65]])
+BS0108_TEST = np.array([[0.0, 0.0], [0.005, 0.0], [0.010, 0.05], [0.015, 0.15], [0.020, 0.40], [0.025, 0.53],
+                        [0.030, 0.47], [0.033, 0.45], [0.040, 0.70], [0.045, 0.78], [0.050, 0.78], [0.055, 0.60],
+                        [0.060, 0.47], [0.070, 0.25], [0.075, 0.10], [0.080, 0.0], [0.090, 0.10], [0.100, 0.03]])
+RPV_DISP_MAX_MM = 1.05          # Wolf table 5, first 100 ms
+# KS1010 position (Chang et al. 1982, fig. 19): r = 1330 mm, 120 deg, z = 7825 mm; relative to the vessel wall
+KS1010_Z = 7.825
+# Au-Yang et al. (1983) table 2, modes in the nozzle direction [Hz]: in air, lumped water mass, hydrodynamic mass
+A83_MODES = {"in_air": (14.76, 16.75, 53.47, 91.74), "lumped_water": (11.89, 15.26, 47.34, 61.75),
+             "hydrodynamic": (7.62, 14.83, 28.24, 47.11)}

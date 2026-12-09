@@ -116,8 +116,25 @@ A7.20 Attached lines (option lines=LINES, default None = omitted as in A7.4).  T
 A7.21 Lattice leg areas (option areas="full", default "isotropic" = Takeuchi's rules; trial, finding 16).
       The half-area lattice with rule 3b is exact for wall-driven pressure but gives twice the
       pressure drop for a mass sink such as the break nozzle; areas="full" removes that factor.
-A7.9  Probe elevations not given in the papers: BP9102 at the top node row of the
-      downcomer, KP0009 at the nozzle row, KSI010 at z = 6.0 m.
+A7.9  Probe elevations: BP9102 at the top node row of the downcomer, KP0009 at the nozzle row.
+      KS1010 (called KSI010 in Takeuchi) is at r = 1330 mm, 120 deg, z = 7825 mm (Chang et al. 1982,
+      fig. 19; Wolf: "about 1000 mm below the break nozzle") and measures the barrel displacement
+      relative to the vessel wall.  Findings 1-16 read it at an assumed z = 6.0 m (z_disp=6.0).
+A7.22 Vessel motion (option vessel=True, default).  As in MULTIFLEX (Takeuchi 1982, sec. 4 and
+      appendix A) the vessel is a beam: clamped at the bottom support (K_SKIRT = 1e15 = clamped;
+      a finite value is a rotational spring, sensitivity only), held by the compensator spring
+      K_COMP = 270 MN/m at the upper flange, total mass 165 t.  ASSUMED: tube R_i 1.48 m, t 0.112 m,
+      E 190 GPa from z = 0 to the cover (10.81 m), Timoshenko; the steel not in the tube (73 t: heads,
+      flanges, cover) is split 52% to the cover node and 48% to the fixed base, chosen so that the in-air
+      vessel mode is 16.75 Hz as in Au-Yang et al. (1983) table 2 (barrel cantilever: ours 14.8, theirs
+      14.76 Hz); lower- and upper-plenum water moves with the vessel.  The barrel flange is rigidly
+      attached to the vessel at Z_TOP.  The outer face of the downcomer moves with the vessel beam
+      (walls with side = -1), so the fluid sees the relative displacement.  Break thrust: a force
+      -p_mouth A_nozzle on the vessel at the nozzle elevation (the pressure on the wall opposite the
+      opening is no longer balanced once the disc is gone), ramped with the disc opening.  The
+      reported KS1010 displacement is (barrel beam + shell - vessel beam) at 120 deg plus the
+      quasi-static vessel hoop contraction -dp r^2/(E t) from the local downcomer pressure change
+      (the same compliance as A7.17).  Vessel shell modes n >= 2 are not modelled.
 """
 from __future__ import annotations
 
@@ -127,6 +144,7 @@ from locafsi.coupling import CoupledSystem
 from locafsi.eos import HEMWater, IF97Water
 from locafsi.moc import Break
 from locafsi.network import Distributor, Joint, Leg, Network
+from locafsi.structure import beam_matrices  # noqa: E402
 from locafsi.network2d import sheet_network, sheet_wall
 from locafsi.coupling import Wall
 from locafsi.shell import shell_modes
@@ -155,6 +173,11 @@ LINES = {"mixed": (("dc", 0.0, 8.850), ("dc", 180.0, 8.850), 0.20, 15.0),     # 
 THETA_BREAK = np.pi / 2
 E_ST, NU_ST, RHO_ST = 177e9, 0.3, 7900.0
 M_RING = 13500.0
+Z_KS1010 = 7.825                            # A7.9 (Chang et al. 1982, fig. 19)
+M_VESSEL = 165e3                            # A7.22 total vessel mass [kg] (Takeuchi 1982, sec. 4)
+K_COMP = 270e6                              # A7.22 compensator spring at the upper flange [N/m] (Takeuchi 1982)
+K_SKIRT = 1e15                              # A7.22 base rotational spring [N m/rad]; 1e15 = clamped (Takeuchi)
+M_TOP_FRACTION = 0.52                       # A7.22 share of the non-cylinder vessel steel lumped at the cover
 NOZ_K, NOZ_F, NOZ_CELLS = 0.5, 0.021, None  # A7.12, A7.13 (None: cells set by the time step)
 PATCH_A = None                              # A7.10 nozzle patch half-width [m]; None = single node
 PAPER_INAIR_MODE1 = 13.36                  # Takeuchi table 2, beam model incl. vessel
@@ -186,18 +209,79 @@ def vessel_c_factor():
     return 1.0 / np.sqrt(1.0 + rho * c**2 * D)
 
 
-def barrel_beam(n_el):
+def barrel_beam(n_el, water=True):
     """Timoshenko cantilever of the barrel (clamped at the top), x = displacement towards 90 deg."""
     I = np.pi * R_MID**3 * T_WALL
     A = 2 * np.pi * R_MID * T_WALL
     G = E_ST / (2 * (1 + NU_ST))
-    rho_in = IF97Water().liquid_pT(P0, T_CORE)[0]
+    rho_in = IF97Water().liquid_pT(P0, T_CORE)[0] if water else 0.0
     mu = RHO_ST * A + rho_in * np.pi * R_IN**2
-    M, K, s, _, Kf, free = cantilever_beam(Z_TOP - Z_BOT, n_el, E_ST * I, mu, tip_mass=M_RING,
-                                           kGA=0.5 * G * A, return_full=True)
+    M, K, s, Mf, Kf, free = cantilever_beam(Z_TOP - Z_BOT, n_el, E_ST * I, mu, tip_mass=M_RING,
+                                            kGA=0.5 * G * A, return_full=True)
     z = Z_TOP - s                            # node elevations, node 0 clamped at the top
     barrel_beam.reaction = Kf[np.ix_([0, 1], free)]   # clamp shear and moment = -this @ x
+    barrel_beam.reaction0 = Kf[np.ix_([0, 1], [0, 1])]  # ... plus this @ (w, theta) of the flange (vessel motion)
+    barrel_beam.full = (Mf, Kf)
     return M, K, z
+
+
+def vessel_nodes(n_z):
+    """Vessel beam nodes [m]: bottom (z = 0) to the cover, with the downcomer rows of the sheet in between."""
+    dz = (Z_TOP - Z_BOT) / n_z
+    n_lo = max(2, int(round(Z_BOT / dz)))
+    n_hi = max(1, int(round((Z_COVER - Z_TOP) / dz)))
+    zv = np.concatenate([np.linspace(0.0, Z_BOT, n_lo + 1)[:-1], np.linspace(Z_BOT, Z_TOP, n_z + 1),
+                         np.linspace(Z_TOP, Z_COVER, n_hi + 1)[1:]])
+    return zv, n_lo
+
+
+def vessel_barrel_beam(n_z, k_skirt=K_SKIRT, k_comp=K_COMP, water=True):
+    """Barrel and vessel beams as one structure (A7.22), absolute displacements towards 90 deg.
+
+    DOF order: barrel nodes 1..n_z (w, theta) as in barrel_beam [2 n_z DOFs], then the vessel:
+    theta of the base node, then (w, theta) of vessel nodes 1..nv.  The barrel flange (node 0) is
+    rigidly attached to the vessel node at Z_TOP.  The vessel base is pinned in translation and
+    held by the rotational spring k_skirt [N m/rad]; the compensator spring k_comp [N/m] acts at
+    the upper flange.  Returns M, K, zv, dict(index helpers).
+    """
+    barrel_beam(n_z, water=water)
+    Mb, Kb = barrel_beam.full
+    zv, n_lo = vessel_nodes(n_z)
+    nv = len(zv) - 1
+    A_v = np.pi * ((R_VES + T_VES) ** 2 - R_VES**2)
+    I_v = np.pi / 4 * ((R_VES + T_VES) ** 4 - R_VES**4)
+    G_v = E_VES / (2 * (1 + NU_ST))
+    zm = 0.5 * (zv[1:] + zv[:-1])
+    w = IF97Water()
+    rho_lp = w.liquid_pT(P0, T_DC)[0] if water else 0.0
+    rho_up = w.liquid_pT(P0, T_CORE)[0] if water else 0.0
+    mu = RHO_ST * A_v + np.where(zm < Z_BOT, rho_lp * np.pi * R_VES**2, 0.0) \
+        + np.where(zm > Z_TOP, rho_up * np.pi * R_VES**2, 0.0)
+    Mv, Kv = beam_matrices(zv, E_VES * I_v, mu, kGA=0.5 * G_v * A_v)
+    m_extra = M_VESSEL - RHO_ST * A_v * Z_COVER            # heads, flanges, cover
+    Mv[-2, -2] += M_TOP_FRACTION * m_extra
+    j_f = n_lo + n_z                                       # vessel node at the barrel flange
+    Kv[1, 1] += k_skirt
+    Kv[2 * j_f, 2 * j_f] += k_comp
+    nb = 2 * n_z
+    nvf = 2 * (nv + 1) - 1                                 # base translation removed
+    vdof = lambda j, r=0: nb + 2 * j - 1 + r               # noqa: E731  (w: r=0, theta: r=1), j >= 1; base theta = nb
+    N = nb + nvf
+    M = np.zeros((N, N))
+    K = np.zeros((N, N))
+    # vessel: full DOF 2j+r -> global
+    gv = np.array([-1, nb] + [vdof(j, r) for j in range(1, nv + 1) for r in (0, 1)])
+    keep = gv >= 0
+    M[np.ix_(gv[keep], gv[keep])] += Mv[np.ix_(keep, keep)]
+    K[np.ix_(gv[keep], gv[keep])] += Kv[np.ix_(keep, keep)]
+    # barrel: full DOFs (node 0 = flange; its s axis points down, so theta_b = -theta_v)
+    T = np.zeros((nb + 2, N))
+    T[0, vdof(j_f, 0)] = 1.0
+    T[1, vdof(j_f, 1)] = -1.0
+    T[2:, :nb] = np.eye(nb)
+    M += T.T @ Mb @ T
+    K += T.T @ Kb @ T
+    return M, K, zv, dict(nb=nb, nvf=nvf, j_f=j_f, n_lo=n_lo, vdof=vdof, k_skirt=k_skirt, k_comp=k_comp)
 
 
 def patch_weights(x, z, a, circ):
@@ -217,7 +301,8 @@ def patch_weights(x, z, a, circ):
 def build(n_theta=16, n_z=17, model="hem", t_open=T_OPEN, cd=1.0, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0,
           nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
           shell=None, shell_n_modes=None, shell_f_max=SHELL_F_MAX, interior_mass=True, noz_l=NOZ_L, temps="graded", vessel_flex=True,
-          nozzle_courant=NOZ_COURANT, lines=None, lines_scale=(1.0, 1.0), mixed="loop", areas="isotropic"):
+          nozzle_courant=NOZ_COURANT, lines=None, lines_scale=(1.0, 1.0), mixed="loop", areas="isotropic",
+          vessel=True, k_skirt=K_SKIRT, k_comp=K_COMP, n_modes_vessel=5):
     """Network, structure and walls.  n_z is chosen so that a node row lies at the nozzle."""
     h_dc, h_core = h_of(T_DC), h_of(T_CORE)
     x = np.arange(n_theta) * 2 * np.pi * R_DC / n_theta
@@ -307,7 +392,14 @@ def build(n_theta=16, n_z=17, model="hem", t_open=T_OPEN, cd=1.0, n_modes=7, rig
     ndof_b = M.shape[0]
     harmonics = tuple(shell or ())
     nn = n_z + 1                                       # shell nodes 0..n_z (node 0 at the top)
-    ndof = ndof_b + len(harmonics) * nn
+    off_v = ndof_b + len(harmonics) * nn               # vessel DOFs follow the barrel beam and shell DOFs
+    vinfo = None
+    if vessel:                                         # A7.22: barrel + vessel beams, absolute displacements
+        Mc, Kc, zv, vinfo = vessel_barrel_beam(n_z, k_skirt, k_comp)
+        vinfo["zv"] = zv
+        vinfo["gdof"] = lambda j, r=0: off_v + (vinfo["vdof"](j, r) - ndof_b)   # global index of a vessel DOF
+        vinfo["gbase"] = off_v
+    ndof = off_v + (vinfo["nvf"] if vessel else 0)
     for k in range(1, n_z + 1):                       # free nodes 1..n_z (node 0 clamped)
         zk = zb[k]
         lo = zk - 0.5 * (z[1] - z[0]) - 1e-9
@@ -317,6 +409,19 @@ def build(n_theta=16, n_z=17, model="hem", t_open=T_OPEN, cd=1.0, n_modes=7, rig
         walls.append(sheet_wall(f"barrel{k}", sh, g, side=1.0,
                                 cosine=lambda xm, ym: np.cos(xm / R_DC - THETA_BREAK),
                                 select=lambda gm, lo=lo, hi=hi: lo <= gm["ym"] < hi))
+    n_beam_walls = len(walls)
+    if vessel:                                         # outer face of the gap moves with the vessel beam
+        for k in range(1, n_z + 1):
+            zk = zb[k]
+            lo = zk - 0.5 * (z[1] - z[0]) - 1e-9
+            hi = zk + 0.5 * (z[1] - z[0]) - 1e-9
+            g = np.zeros(ndof)
+            g[vinfo["gdof"](vinfo["n_lo"] + n_z - k)] = 1.0    # vessel node at the elevation of barrel node k
+            walls.append(sheet_wall(f"vessel{k}", sh, g, side=-1.0,
+                                    cosine=lambda xm, ym: np.cos(xm / R_DC - THETA_BREAK),
+                                    select=lambda gm, lo=lo, hi=hi: lo <= gm["ym"] < hi))
+        n_modes = n_modes + n_modes_vessel
+        M, K = Mc, Kc
     f, Phi_b = natural_frequencies(K, M)
     Phi_b = Phi_b[:, :n_modes]
     freqs = list(f[:n_modes])
@@ -362,14 +467,17 @@ def build(n_theta=16, n_z=17, model="hem", t_open=T_OPEN, cd=1.0, n_modes=7, rig
                 area = 2 * np.pi * R_IN * (b - a)
                 walls.append(Wall(f"shell0_core{i}", area, g, attach=[("core", [i], -1.0, area)], p_back=P0))
     Phi = np.zeros((ndof, len(freqs)))
-    Phi[:ndof_b, :n_modes] = Phi_b
+    Phi[:ndof_b, :n_modes] = Phi_b[:ndof_b]
+    if vessel:
+        Phi[off_v:, :n_modes] = Phi_b[ndof_b:]
     col = n_modes
     for h_i, Ws in enumerate(blocks[1:]):
         Phi[ndof_b + h_i * nn: ndof_b + (h_i + 1) * nn, col:col + Ws.shape[1]] = Ws
         col += Ws.shape[1]
     st = ModalStructure(np.array(freqs) * (1e3 if rigid else 1.0), np.array(gms), Phi, zeta=zeta, hold="zoh")
     return net, st, walls, sh, dict(i_noz=i_noz, j_noz=j_noz, z=z, zb=zb, patch=weights, ndof_b=ndof_b,
-                                    harmonics=harmonics, nn=nn, shell_freqs=shell_info)
+                                    harmonics=harmonics, nn=nn, shell_freqs=shell_info, vessel=vinfo,
+                                    n_beam_walls=n_beam_walls, beam_freqs=np.array(freqs[:n_modes]))
 
 
 def inair_frequencies(n_el=17):
@@ -377,10 +485,11 @@ def inair_frequencies(n_el=17):
     return natural_frequencies(K, M)[0]
 
 
-def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_disp=6.0, patch=PATCH_A, dt_factor=1.0,
+def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_disp=Z_KS1010, patch=PATCH_A, dt_factor=1.0,
              nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
              shell=None, shell_n_modes=None, shell_f_max=SHELL_F_MAX, interior_mass=True, t_open=T_OPEN, noz_l=NOZ_L, temps="graded",
-             vessel_flex=True, nozzle_courant=NOZ_COURANT, lines=None, lines_scale=(1.0, 1.0), mixed="loop", areas="isotropic"):
+             vessel_flex=True, nozzle_courant=NOZ_COURANT, lines=None, lines_scale=(1.0, 1.0), mixed="loop", areas="isotropic",
+             vessel=True, k_skirt=K_SKIRT, k_comp=K_COMP, thrust=True):
     """Run the coupled transient.  Probes (ASSUMPTION A7.9 for elevations not given):
     BP9102 pressure at 90 deg, top of the downcomer; KP0009 pressure difference
     downcomer (patch-weighted, A7.10) - barrel interior at 90 deg, nozzle elevation; KSI010 radial barrel
@@ -391,9 +500,25 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_
                                   shell=shell, shell_n_modes=shell_n_modes, shell_f_max=shell_f_max,
                                   interior_mass=interior_mass,
                                   noz_l=noz_l, temps=temps, vessel_flex=vessel_flex,
-                                  nozzle_courant=nozzle_courant, lines=lines, lines_scale=lines_scale, mixed=mixed, areas=areas)
+                                  nozzle_courant=nozzle_courant, lines=lines, lines_scale=lines_scale, mixed=mixed, areas=areas,
+                                  vessel=vessel, k_skirt=k_skirt, k_comp=k_comp)
     R = barrel_beam.reaction * (1e6 if rigid else 1.0)
-    sys_ = CoupledSystem(net, st, walls)
+    R0 = barrel_beam.reaction0 * (1e6 if rigid else 1.0)
+    vi = info["vessel"]
+    f_ext = None
+    if vessel and thrust:
+        # A7.22: with the disc gone nothing balances the pressure on the vessel wall opposite the nozzle
+        # opening: net force -p_mouth A_noz (towards 270 deg) at the nozzle elevation, plus the force on
+        # the disc while it opens.  Zero at t = 0.
+        a_noz = np.pi * NOZ_D**2 / 4
+        jv_noz = int(np.argmin(abs(vi["zv"] - Z_NOZ)))
+        g_thr = np.zeros(st.x.shape[0])
+        g_thr[vi["gdof"](jv_noz)] = 1.0
+        mouth = sh.node_joint[(info["i_noz"], info["j_noz"])]
+
+        def f_ext(t):
+            return g_thr * a_noz * (P0 * max(0.0, 1.0 - t / t_open) - mouth.p)
+    sys_ = CoupledSystem(net, st, walls, f_ext=f_ext)
     i0, j0, z = info["i_noz"], info["j_noz"], info["z"]
     top = sh.node_joint[(i0, len(z) - 1)]
     opp = sh.node_joint[((i0 + n_theta // 2) % n_theta, j0)]     # BP9117: 270 deg, nozzle elevation
@@ -407,6 +532,21 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_
     core = net.legs["core"]
     zb = info["zb"]
     k_disp = int(np.argmin(abs(zb - z_disp)))
+    # linear interpolation between the two beam/shell node rows around z_disp (node k at zb[k], decreasing)
+    dzb = zb[0] - zb[1]
+    k_lo = int(np.clip(np.floor((zb[0] - z_disp) / dzb), 0, n_z - 1))
+    w_hi = (zb[0] - z_disp) / dzb - k_lo               # weight of node k_lo + 1
+    # downcomer pressure at the probe (bilinear between the 4 surrounding nodes) for the vessel hoop term
+    a120 = np.deg2rad(120.0) / (2 * np.pi) * n_theta
+    i_a, w_a = int(np.floor(a120)) % n_theta, a120 - np.floor(a120)
+    j_a = n_z - k_lo                                   # sheet row of barrel node k_lo
+    probe = [(sh.node_joint[(i_a, j_a)], (1 - w_a) * (1 - w_hi)), (sh.node_joint[((i_a + 1) % n_theta, j_a)], w_a * (1 - w_hi)),
+             (sh.node_joint[(i_a, j_a - 1)], (1 - w_a) * w_hi), (sh.node_joint[((i_a + 1) % n_theta, j_a - 1)], w_a * w_hi)]
+    hoop = (R_VES + T_VES / 2) ** 2 / (E_VES * T_VES) if (vessel and vessel_flex) else 0.0   # dr/dp, as in A7.17
+    if vessel:
+        jf, n_lo = vi["j_f"], vi["n_lo"]
+        jv = lambda k: n_lo + n_z - k                  # noqa: E731  vessel node at barrel node k
+        jv_noz = int(np.argmin(abs(vi["zv"] - Z_NOZ)))
     s_noz = (z[j0] - Z_BOT) / core.length
     grid = np.linspace(0, 1, core.n + 1)
 
@@ -414,19 +554,35 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_
     noz = net.legs["nozzle"]
     i_mid = noz.n // 2                      # measuring ring: nozzle mid-length (ASSUMPTION)
     th = np.deg2rad(120.0) - THETA_BREAK
-    n_beam_walls = n_z
+    n_beam_walls = info["n_beam_walls"]
+
+    def node_w(x, k):                                  # absolute beam deflection of barrel node k
+        if k == 0:
+            return x[vi["gdof"](jf)] if vessel else 0.0
+        return x[2 * k - 2]
 
     def rec(s):
         x = s.st.x
         V, Mo = -(R @ x[:nb])
-        d_beam = x[2 * k_disp - 2] * np.cos(th)
-        d_shell = sum(x[nb + h * nn + k_disp] * np.cos(n * th) for h, n in enumerate(info["harmonics"]))
+        d_ves = d_ves_noz = M_skirt = F_comp = 0.0
+        if vessel:
+            V, Mo = np.array([V, Mo]) - R0 @ np.array([x[vi["gdof"](jf)], -x[vi["gdof"](jf, 1)]])
+            # the barrel flange stiffness sees only the motion relative to the flange rigid body
+            d_ves = (1 - w_hi) * x[vi["gdof"](jv(k_lo))] + w_hi * x[vi["gdof"](jv(k_lo + 1))]
+            d_ves_noz = x[vi["gdof"](jv_noz)]
+            M_skirt = vi["k_skirt"] * x[vi["gbase"]] if vi["k_skirt"] < 1e14 else 0.0
+            F_comp = vi["k_comp"] * x[vi["gdof"](jf)]
+        d_hoop = -hoop * (sum(w * jn.p for jn, w in probe) - P0)     # vessel wall moving inwards closes the gap
+        d_beam = ((1 - w_hi) * node_w(x, k_lo) + w_hi * node_w(x, k_lo + 1) - d_ves) * np.cos(th) + d_hoop
+        d_shell = sum(((1 - w_hi) * x[nb + h * nn + k_lo] + w_hi * x[nb + h * nn + k_lo + 1]) * np.cos(n * th)
+                      for h, n in enumerate(info["harmonics"]))
         return (top.p, sum(w * jn.p for jn, w in pw) - float(np.interp(s_noz, grid, core.p)),
                 d_beam + d_shell, float(np.sum(s.wall_forces()[:n_beam_walls])), V, Mo,
                 s.net.legs["nozzle"].p[0], d_shell, -noz.rho_n[i_mid] * noz.u[i_mid] * noz.area,
                 sum(w * jn.p for jn, w in pw), float(np.interp(s_noz, grid, core.p)), opp.p,
                 float(np.mean([j.p for j in nbr])), float(np.mean([j.p for j in p33])),
-                float(np.mean([0.5 * lg.rho_n[k] * lg.u[k] ** 2 for lg, k in gap_ends])), core.p[-1])
+                float(np.mean([0.5 * lg.rho_n[k] * lg.u[k] ** 2 for lg, k in gap_ends])), core.p[-1],
+                d_ves, d_ves_noz, M_skirt, F_comp, d_hoop)
 
     t, r = sys_.run(t_end, record=rec)
     r = np.array(r)
@@ -434,5 +590,6 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_
                 V_support=r[:, 4], M_support=r[:, 5], p_break=r[:, 6], disp_120_shell=r[:, 7], m_nozzle=r[:, 8],
                 p_dc_noz=r[:, 9], p_in_noz=r[:, 10], p_dc_opp=r[:, 11],
                 p_dc_nbr=r[:, 12], p_dc_3x3=r[:, 13], q_gap=r[:, 14], p_up=r[:, 15],
-                break_out=net.break_mass_out[("nozzle", "start")], z_disp=zb[k_disp],
+                disp_vessel=r[:, 16], disp_vessel_noz=r[:, 17], M_skirt=r[:, 18], F_comp=r[:, 19], disp_vessel_hoop=r[:, 20],
+                break_out=net.break_mass_out[("nozzle", "start")], z_disp=z_disp,
                 flash_time=net.flash_time)

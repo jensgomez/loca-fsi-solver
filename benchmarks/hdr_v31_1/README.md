@@ -311,7 +311,59 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
       (late blowdown only); the MULTIFLEX pre- and post-test dp (2.2x and 1.7x the test) would be consistent with
       the same factor in MULTIFLEX, but that cannot be confirmed from the papers.
 
+17. Vessel motion and the KS1010 transducer (assumptions A7.9 and A7.22; `plot_vessel.py`, plots
+    `hdr_vessel_vs_test.png`, `hdr_vessel_sensitivity.png`). Two corrections from the papers: KS1010 is at
+    z = 7825 mm (308 in), not the 6000 mm assumed in findings 1-16, and it measures the barrel displacement relative
+    to the vessel wall. The vessel is now a beam as in MULTIFLEX (Takeuchi 1982, sec. 4): clamped at the bottom
+    support, 270 MN/m (1.54e6 lbf/in) compensator spring at the upper flange, 165 t (364 000 lbm), with the barrel
+    flange attached to it and the outer face of the downcomer moving with it. The break thrust acts on the vessel.
+    The KS1010 output is barrel beam + shell - vessel beam, plus the quasi-static vessel hoop contraction. In-air
+    modes of the combined beam: 14.8 and 16.75 Hz (Au-Yang et al. 1983: 14.76 and 16.75 Hz; the second is
+    calibrated through the cover mass share). Vessel motion and z = 7825 mm are now the defaults; earlier findings
+    are reproduced with `vessel=False, z_disp=6.0`. The lattice default is unchanged (half-area); the full-area
+    lattice is the recommended case.
+
+    | Case | Downcomer at nozzle, 10-20 ms [psi] | dp min, 5 ms avg [psi] | KS1010 first peak [in] | at [ms] | of which barrel shell / vessel hoop [in] | Vessel at nozzle elevation, 20 ms / max [in] | Barrel flange shear [lbf] | Barrel flange moment [in-lbf] | Compensator force [lbf] |
+    |---|---|---|---|---|---|---|---|---|---|
+    | HDR test | -132 | -131 | 0.035 | 20 | | -0.021 / -0.035 | | | |
+    | full-area lattice, 16 x 17 | -130 | -143 | 0.029 | 14 | 0.012 / 0.0035 | -0.014 / -0.018 | 3.7e5 | 1.8e7 | 3.1e4 |
+    | full-area lattice, 24 x 25 | -116 | -114 | 0.026 | 21 | 0.013 / 0.0036 | -0.014 / -0.018 | 3.0e5 | 1.6e7 | 3.2e4 |
+    | full-area lattice, 32 x 33 | -131 | -142 | 0.028 | 21 | 0.014 / 0.0039 | -0.014 / -0.018 | 3.5e5 | 1.8e7 | 3.1e4 |
+    | half-area lattice, 16 x 17 | -248 | -263 | 0.040 | 15 | 0.017 / 0.0069 | -0.013 / -0.017 | 5.1e5 | 2.6e7 | 2.9e4 |
+    | half-area lattice, 24 x 25 | -214 | -212 | 0.035 | 21 | 0.017 / 0.0065 | -0.014 / -0.017 | 3.8e5 | 2.2e7 | 2.8e4 |
+    | half-area lattice, 32 x 33 | -266 | -286 | 0.041 | 17 | 0.017 / 0.0067 | -0.014 / -0.017 | 4.6e5 | 2.6e7 | 2.7e4 |
+    | full-area, 24 x 25, fixed vessel | -116 | -114 | 0.021 | 21 | 0.013 / 0 | 0 / 0 | 2.9e5 | 1.7e7 | 0 |
+    | full-area, 24 x 25, no break thrust | -116 | -114 | 0.026 | 21 | 0.013 / 0.0035 | -0.001 / 0.003 | 2.9e5 | 1.6e7 | 4.8e3 |
+    | full-area, 24 x 25, base rotational spring 3e10 N m/rad | -116 | -114 | 0.027 | 22 | 0.013 / 0.0037 | -0.018 / -0.041 | 3.0e5 | 1.7e7 | 7.1e4 |
+    | full-area, 24 x 25, no compensator spring | -116 | -114 | 0.026 | 21 | 0.013 / 0.0036 | -0.016 / -0.026 | 3.0e5 | 1.6e7 | 0 |
+
+    Test vessel displacement: half the difference of the two opposite transducers BS0106 and BS0108 of Wolf (1982)
+    fig. 28, read from the figure (about +-0.002 in).
+
+    Conclusions:
+    * Vessel motion: the vessel moves away from the break, 0.014 in at 20 ms and 0.018 in at most, against 0.021
+      and 0.035 in measured. The motion is driven by the break thrust: without it the vessel hardly moves, because
+      the downcomer forces on the barrel and on the vessel cancel for the pair. With Takeuchi's clamped base the
+      vessel returns too early (zero at 65 ms; test still at -0.011 in at 75 ms); a softer base (3e10 N m/rad) or no
+      compensator brackets the measured amplitude. The support stiffness is not known from the papers.
+    * Effect on KS1010: the first peak rises from 0.021 to 0.026 in (24 x 25). Most of the gain (0.0036 in) is the
+      vessel wall contracting as the downcomer depressurizes; the beam motion adds only 0.001 in because the barrel
+      hangs from the vessel and is carried along with it. The diagnosis before this step expected the whole vessel
+      translation to add to the reading; that was wrong. The contraction itself is consistent with the test: the
+      two vessel transducers differ by 0.010 in at 20 ms, i.e. 0.005 in inwards on each side, against 0.0036 in here.
+    * KS1010 with the full-area lattice: 0.026-0.029 in against 0.035 in, 17-26% low, with the peak at 14-21 ms
+      against 20 ms; the trace follows the test down to zero at 50 ms. The half-area lattice gives 0.035-0.041 in,
+      but with twice the measured downcomer pressure drop, so that agreement is a compensation of errors.
+    * The KS1010 result is insensitive to the vessel supports (0.026-0.027 in for all four support variants).
+    * Pressures are unchanged by vessel motion (Takeuchi's appendix A found the same). Barrel flange loads change
+      little in the first 60 ms (shear +3%, moment -5% at the peaks) and differ later, when the vessel swings back.
+      Full-area lattice: shear 3.0-3.7e5 lbf, moment 1.6-1.8e7 in-lbf; half-area: 3.8-5.1e5 lbf, 2.2-2.6e7 in-lbf.
+    * Remaining displacement shortfall (17-26%), candidates in order: vessel shell motion (n >= 2) at the transducer,
+      which Ludwig and Schumann and Chang et al. both name and which a beam vessel cannot give; the barrel flange
+      modelled as a perfect clamp; digitizing error of the test curve (about 10%).
+
 ## Next step
 
-Hold point after finding 16: decide whether `areas="full"` becomes the default for sheets with a break (it departs
-from Takeuchi's rule 1 but is exact for both wall and sink terms), then look at the displacement shortfall.
+Hold point after finding 17: decide whether `areas="full"` becomes the default for sheets with a break. Open items:
+vessel support stiffness (needs HDR facility data), vessel shell modes, barrel flange compliance, test initial
+pressure 108.3 bar against the model's 110 bar.

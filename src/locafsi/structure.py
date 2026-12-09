@@ -104,6 +104,35 @@ def cantilever_beam(length, n_el, EI, mass_per_length, tip_mass=0.0, rot_spring=
     return out
 
 
+def beam_matrices(x_nodes, EI, mass_per_length, kGA=None):
+    """Full (unconstrained) K and consistent M of a beam with arbitrary node positions.
+
+    DOFs per node: (w, theta = dw/dx).  ``mass_per_length`` is a scalar or one value per
+    element.  ``kGA``: Timoshenko shear rigidity as in :func:`cantilever_beam`.
+    """
+    x_nodes = np.asarray(x_nodes, float)
+    n_el = len(x_nodes) - 1
+    mu = np.broadcast_to(np.asarray(mass_per_length, float), (n_el,))
+    N = 2 * (n_el + 1)
+    K = np.zeros((N, N))
+    M = np.zeros((N, N))
+    for e in range(n_el):
+        le = x_nodes[e + 1] - x_nodes[e]
+        ph = 0.0 if kGA is None else 12.0 * EI / (kGA * le**2)
+        k = EI / ((1 + ph) * le**3) * np.array([[12, 6 * le, -12, 6 * le],
+                                                [6 * le, (4 + ph) * le**2, -6 * le, (2 - ph) * le**2],
+                                                [-12, -6 * le, 12, -6 * le],
+                                                [6 * le, (2 - ph) * le**2, -6 * le, (4 + ph) * le**2]])
+        m = mu[e] * le / 420 * np.array([[156, 22 * le, 54, -13 * le],
+                                         [22 * le, 4 * le**2, 13 * le, -3 * le**2],
+                                         [54, 13 * le, 156, -22 * le],
+                                         [-13 * le, -3 * le**2, -22 * le, 4 * le**2]])
+        i = slice(2 * e, 2 * e + 4)
+        K[i, i] += k
+        M[i, i] += m
+    return M, K
+
+
 # ----------------------------------------------------------------------------
 class LinearStructure:
     """Linear structure M x'' + C x' + K x = f, advanced exactly over a step.
