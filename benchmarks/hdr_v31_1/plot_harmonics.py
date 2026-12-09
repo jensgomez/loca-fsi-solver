@@ -43,7 +43,7 @@ def run():
     CACHE.mkdir(parents=True, exist_ok=True)
     warnings.simplefilter("ignore")
     for name, (nt, nz, nmax, _, _) in CASES.items():
-        r = m.simulate(T_END, nt, nz, shell=harmonics(nmax))
+        r = m.simulate(T_END, nt, nz, shell=harmonics(nmax), shell_n_modes=7, shell_f_max=None)   # 7 modes each (before A7.19)
         np.savez(CACHE / f"{name}.npz", **{k: v for k, v in r.items() if isinstance(v, np.ndarray)})
         print(name, "flash", r["flash_time"], flush=True)
 

@@ -222,7 +222,37 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
     nozzle-to-downcomer junction (a 1D leg into one lattice node, vs FLUX's axisymmetric nozzle into a 3D
     vessel), the 1D barrel interior (no circumferential pressure field inside), and the HEM nozzle physics.
 
+15. Barrel breathing fix (assumption A7.19; `plot_breathing.py`, plot `hdr_breathing_vs_test.png`). A review of why
+    the nozzle dp is too high found that 7 modes per harmonic capture only about 10% of the static hoop compliance of
+    the n = 0 harmonic (its membrane modes cluster at 560-650 Hz around the ring frequency; n = 2-4 are fine with 7).
+    Modes are now chosen by a 700 Hz cutoff: 21-22 modes for n = 0 (97-99% of the static compliance), 27-33 for
+    n = 2-4. Downcomer and interior pressures are now compared separately with Wolf (1982) figs. 18, 20 and 37
+    (digitized in `measured.py`), as changes from the initial pressure (test 108.3 bar, model 110 bar).
+
+    | Case | Downcomer at nozzle, 10-20 ms [psi] | Downcomer opposite, 10-20 ms [psi] | Interior, 10-20 ms [psi] | dp min, 5 ms avg [psi] | first disp peak [in] | max disp [in] | max shear [lbf] | max moment [in-lbf] |
+    |---|---|---|---|---|---|---|---|---|
+    | HDR test | -132 | -96 | -7 | -131 | 0.035 | 0.035 | | |
+    | MULTIFLEX pre / post-test | | | | -290 / about -220 | | 0.039 | | |
+    | 7 modes per harmonic, 24 x 25 | -250 | -193 | -4 | -262 | 0.023 | 0.028 | 3.8e5 | 2.2e7 |
+    | 700 Hz cutoff, 16 x 17 | -246 | -202 | -17 | -259 | 0.041 | 0.041 | 5.0e5 | 2.6e7 |
+    | 700 Hz cutoff, 24 x 25 | -213 | -151 | -14 | -211 | 0.030 | 0.030 | 4.0e5 | 2.3e7 |
+    | 700 Hz cutoff, 32 x 33 | -265 | -174 | -17 | -285 | 0.039 | 0.039 | 4.9e5 | 2.7e7 |
+
+    Conclusions:
+    * Displacement: the first peak is now 0.030-0.041 in at about 18 ms against 0.035 in at 20 ms in the test, and the
+      trace follows the test through the negative swing near 70 ms. With 7 modes the first peak was 0.023 in and
+      the maximum came from a spurious second peak near 45 ms.
+    * Nozzle dp: 20-25% lower (-211 to -285 psi), at or below MULTIFLEX pre-test and near its post-test value;
+      still 1.6-2.2x the test.
+    * The barrel interior matches the test to within about 10 psi up to 60 ms (it then flattens at the HEM saturation
+      pressure of the 308 C upper plenum, where the test undershoots saturation). So the remaining dp error is in the
+      downcomer: it drops 210-265 psi at the nozzle against 132 psi in the test, and 150-200 psi on the opposite side
+      against 96 psi. The whole upper downcomer depressurizes about 1.6-2x too much in the first 20 ms.
+    * The mesh spread (16 x 17 and 32 x 33 against 24 x 25) is larger than before: 24 x 25 gives the lowest dp and
+      displacement. Support loads are 4.0-5.0e5 lbf and 2.3-2.7e7 in-lbf.
+    * Test initial pressure is about 108.3 bar (Wolf fig. 18; Chang quotes 10.8 MPa); the model uses 110 bar.
+
 ## Next step
 
-Candidates (finding 14): the nozzle-to-downcomer junction representation, the 1D barrel interior, and the attached
+Candidates (findings 14-15: the downcomer depressurizes too much; the interior is right): the nozzle-to-downcomer junction representation, the 1D barrel interior, and the attached
 loops (A83-BW: about 18% lower head-to-head dp). Higher shell harmonics were tried and do not help (finding 14).

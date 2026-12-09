@@ -27,11 +27,12 @@ CACHE = pathlib.Path(os.environ.get("HDR_CACHE", "/tmp/hdr_revised"))
 PSI, IN, BAR_PSI = 6894.76, 1 / 0.0254, 14.5038
 OLD = dict(temps="uniform", noz_l=m.NOZ_L_TAKEUCHI, t_open=1e-3, nozzle_f=0.015, vessel_flex=False,
            nozzle_courant=None)
+M7 = dict(shell_n_modes=7, shell_f_max=None)     # finding 13 was run with 7 modes per harmonic (before A7.19)
 CASES = {
-    "old_24x25": (24, 25, dict(OLD, shell=(0, 2, 3, 4))),
-    "rev_16x17": (16, 17, dict(shell=(0, 2, 3, 4))),
-    "rev_24x25": (24, 25, dict(shell=(0, 2, 3, 4))),
-    "rev_32x33": (32, 33, dict(shell=(0, 2, 3, 4))),
+    "old_24x25": (24, 25, dict(OLD, shell=(0, 2, 3, 4), **M7)),
+    "rev_16x17": (16, 17, dict(shell=(0, 2, 3, 4), **M7)),
+    "rev_24x25": (24, 25, dict(shell=(0, 2, 3, 4), **M7)),
+    "rev_32x33": (32, 33, dict(shell=(0, 2, 3, 4), **M7)),
     "rev_rigid_24x25": (24, 25, dict(rigid=True)),
 }
 STYLE = {"old_24x25": ("#999999", "previous inputs, 24 x 25"), "rev_16x17": ("#9ecae1", "revised, 16 x 17"),

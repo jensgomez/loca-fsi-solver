@@ -96,6 +96,12 @@ A7.18 Nozzle Courant number (nozzle_courant, default 0.9).  The HEM nozzle is se
       set from a target Courant number rather than left to the length, so that a small length
       change does not flip the run.  This is numerical dissipation, as in MULTIFLEX (FLUX paper:
       the wave damping seen in HEM codes is "essentially of numerical nature").
+A7.19 Shell modes per harmonic by a frequency cutoff (shell_f_max = 700 Hz, in-water frequencies;
+      shell_n_modes=None).  The earlier fixed 7 modes per harmonic (Takeuchi table 2) captured only
+      about 10% of the static hoop compliance of the n = 0 (breathing) harmonic: its membrane modes
+      cluster around the ring frequency (about 560-650 Hz) and a uniform pressure needs about 20 of
+      them.  With the 700 Hz cutoff n = 0 keeps 21-22 modes (97-99% of the static compliance) and
+      n = 2-4 keep about 27-33 (100%).  shell_n_modes=7, shell_f_max=None gives the old model.
 A7.9  Probe elevations not given in the papers: BP9102 at the top node row of the
       downcomer, KP0009 at the nozzle row, KSI010 at z = 6.0 m.
 """
@@ -126,6 +132,7 @@ NOZ_L_TAKEUCHI = 1.369
 T_OPEN = 1.2e-3                            # A7.16
 T_VES, E_VES = 0.112, 1.9e11               # A7.17
 NOZ_COURANT = 0.9                          # A7.18
+SHELL_F_MAX = 700.0                        # A7.19 [Hz]
 THETA_BREAK = np.pi / 2
 E_ST, NU_ST, RHO_ST = 177e9, 0.3, 7900.0
 M_RING = 13500.0
@@ -190,7 +197,7 @@ def patch_weights(x, z, a, circ):
 
 def build(n_theta=16, n_z=17, model="hem", t_open=T_OPEN, cd=1.0, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0,
           nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
-          shell=None, shell_n_modes=7, interior_mass=True, noz_l=NOZ_L, temps="graded", vessel_flex=True,
+          shell=None, shell_n_modes=None, shell_f_max=SHELL_F_MAX, interior_mass=True, noz_l=NOZ_L, temps="graded", vessel_flex=True,
           nozzle_courant=NOZ_COURANT):
     """Network, structure and walls.  n_z is chosen so that a node row lies at the nozzle."""
     h_dc, h_core = h_of(T_DC), h_of(T_CORE)
@@ -274,7 +281,7 @@ def build(n_theta=16, n_z=17, model="hem", t_open=T_OPEN, cd=1.0, n_modes=7, rig
     for h_i, n in enumerate(harmonics):
         ma = rho_core * R_IN / n if (interior_mass and n >= 2) else 0.0
         fs, gs, Ws = shell_modes(R_MID, T_WALL, Z_TOP - Z_BOT, E_ST, NU_ST, RHO_ST, n, n_z,
-                                 added_mass=ma, n_modes=shell_n_modes, end_ring_mass=M_RING)
+                                 added_mass=ma, n_modes=shell_n_modes or 10**6, f_max=shell_f_max, end_ring_mass=M_RING)
         shell_info[n] = fs
         freqs += list(fs)
         gms += list(gs)
@@ -325,7 +332,7 @@ def inair_frequencies(n_el=17):
 
 def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_disp=6.0, patch=PATCH_A, dt_factor=1.0,
              nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
-             shell=None, shell_n_modes=7, interior_mass=True, t_open=T_OPEN, noz_l=NOZ_L, temps="graded",
+             shell=None, shell_n_modes=None, shell_f_max=SHELL_F_MAX, interior_mass=True, t_open=T_OPEN, noz_l=NOZ_L, temps="graded",
              vessel_flex=True, nozzle_courant=NOZ_COURANT):
     """Run the coupled transient.  Probes (ASSUMPTION A7.9 for elevations not given):
     BP9102 pressure at 90 deg, top of the downcomer; KP0009 pressure difference
@@ -334,13 +341,15 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_
     net, st, walls, sh, info = build(n_theta, n_z, model, t_open=t_open, cd=cd, rigid=rigid, patch=patch,
                                   dt_factor=dt_factor, nozzle_k=nozzle_k, nozzle_f=nozzle_f,
                                   nozzle_cells=nozzle_cells, zeta=zeta,
-                                  shell=shell, shell_n_modes=shell_n_modes, interior_mass=interior_mass,
+                                  shell=shell, shell_n_modes=shell_n_modes, shell_f_max=shell_f_max,
+                                  interior_mass=interior_mass,
                                   noz_l=noz_l, temps=temps, vessel_flex=vessel_flex,
                                   nozzle_courant=nozzle_courant)
     R = barrel_beam.reaction * (1e6 if rigid else 1.0)
     sys_ = CoupledSystem(net, st, walls)
     i0, j0, z = info["i_noz"], info["j_noz"], info["z"]
     top = sh.node_joint[(i0, len(z) - 1)]
+    opp = sh.node_joint[((i0 + n_theta // 2) % n_theta, j0)]     # BP9117: 270 deg, nozzle elevation
     pw = [(sh.node_joint[k], w) for k, w in info["patch"].items()]
     core = net.legs["core"]
     zb = info["zb"]
@@ -361,11 +370,13 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_
         d_shell = sum(x[nb + h * nn + k_disp] * np.cos(n * th) for h, n in enumerate(info["harmonics"]))
         return (top.p, sum(w * jn.p for jn, w in pw) - float(np.interp(s_noz, grid, core.p)),
                 d_beam + d_shell, float(np.sum(s.wall_forces()[:n_beam_walls])), V, Mo,
-                s.net.legs["nozzle"].p[0], d_shell, -noz.rho_n[i_mid] * noz.u[i_mid] * noz.area)
+                s.net.legs["nozzle"].p[0], d_shell, -noz.rho_n[i_mid] * noz.u[i_mid] * noz.area,
+                sum(w * jn.p for jn, w in pw), float(np.interp(s_noz, grid, core.p)), opp.p)
 
     t, r = sys_.run(t_end, record=rec)
     r = np.array(r)
     return dict(t=t, p_top90=r[:, 0], dp_noz90=r[:, 1], disp_120=r[:, 2], F_hyd=r[:, 3],
                 V_support=r[:, 4], M_support=r[:, 5], p_break=r[:, 6], disp_120_shell=r[:, 7], m_nozzle=r[:, 8],
+                p_dc_noz=r[:, 9], p_in_noz=r[:, 10], p_dc_opp=r[:, 11],
                 break_out=net.break_mass_out[("nozzle", "start")], z_disp=zb[k_disp],
                 flash_time=net.flash_time)
