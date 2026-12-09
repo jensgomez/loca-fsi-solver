@@ -139,7 +139,7 @@ def patch_weights(x, z, a, circ):
     return {k: v / tot for k, v in w.items()}
 
 
-def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0,
+def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, cd=1.0, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0,
           nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
           shell=None, shell_n_modes=7, interior_mass=True):
     """Network, structure and walls.  n_z is chosen so that a node row lies at the nozzle."""
@@ -176,7 +176,7 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, 
     # barrel interior + upper plenum
     legs.append(Leg("core", Z_COVER - Z_BOT, np.pi * R_IN**2, None, None, eos=EOS, h0=h_core))
     joints.append(Joint("lower_plenum", lp_ends + [("core", "start")]))
-    brk = Break(a_noz, t_open=t_open, model=model)
+    brk = Break(a_noz, t_open=t_open, model=model, cd=cd)
     c_max = max(EOS.state(P0, h_dc)[1], EOS.state(P0, h_core)[1]) * np.sqrt(2)
     dz_min = min(x[1] - x[0], z[1] - z[0])
     net = Network(legs, joints, {("nozzle", "start"): brk}, dt=dt_factor * dz_min / c_max, p0=P0, adaptive=False,
@@ -258,14 +258,14 @@ def inair_frequencies(n_el=17):
     return natural_frequencies(K, M)[0]
 
 
-def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0, patch=PATCH_A, dt_factor=1.0,
+def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_disp=6.0, patch=PATCH_A, dt_factor=1.0,
              nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
              shell=None, shell_n_modes=7, interior_mass=True):
     """Run the coupled transient.  Probes (ASSUMPTION A7.9 for elevations not given):
     BP9102 pressure at 90 deg, top of the downcomer; KP0009 pressure difference
     downcomer (patch-weighted, A7.10) - barrel interior at 90 deg, nozzle elevation; KSI010 radial barrel
     displacement at 120 deg, z = z_disp ("upper middle elevation")."""
-    net, st, walls, sh, info = build(n_theta, n_z, model, rigid=rigid, patch=patch, dt_factor=dt_factor,
+    net, st, walls, sh, info = build(n_theta, n_z, model, cd=cd, rigid=rigid, patch=patch, dt_factor=dt_factor,
                                   nozzle_k=nozzle_k, nozzle_f=nozzle_f,
                                   nozzle_cells=nozzle_cells, zeta=zeta,
                                   shell=shell, shell_n_modes=shell_n_modes, interior_mass=interior_mass)
@@ -281,6 +281,8 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0
     grid = np.linspace(0, 1, core.n + 1)
 
     nb, nn = info["ndof_b"], info["nn"]
+    noz = net.legs["nozzle"]
+    i_mid = noz.n // 2                      # measuring ring: nozzle mid-length (ASSUMPTION)
     th = np.deg2rad(120.0) - THETA_BREAK
     n_beam_walls = n_z
 
@@ -291,11 +293,11 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0
         d_shell = sum(x[nb + h * nn + k_disp] * np.cos(n * th) for h, n in enumerate(info["harmonics"]))
         return (top.p, sum(w * jn.p for jn, w in pw) - float(np.interp(s_noz, grid, core.p)),
                 d_beam + d_shell, float(np.sum(s.wall_forces()[:n_beam_walls])), V, Mo,
-                s.net.legs["nozzle"].p[0], d_shell)
+                s.net.legs["nozzle"].p[0], d_shell, -noz.rho_n[i_mid] * noz.u[i_mid] * noz.area)
 
     t, r = sys_.run(t_end, record=rec)
     r = np.array(r)
     return dict(t=t, p_top90=r[:, 0], dp_noz90=r[:, 1], disp_120=r[:, 2], F_hyd=r[:, 3],
-                V_support=r[:, 4], M_support=r[:, 5], p_break=r[:, 6], disp_120_shell=r[:, 7],
+                V_support=r[:, 4], M_support=r[:, 5], p_break=r[:, 6], disp_120_shell=r[:, 7], m_nozzle=r[:, 8],
                 break_out=net.break_mass_out[("nozzle", "start")], z_disp=zb[k_disp],
                 flash_time=net.flash_time)

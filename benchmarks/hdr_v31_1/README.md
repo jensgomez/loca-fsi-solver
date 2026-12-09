@@ -148,6 +148,20 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
     and the trace now swings negative near 70 ms as in the test. They hardly change the nozzle dp (5 ms average
     -340 to -390 psi, MULTIFLEX -290, test -131) or the support loads (n != 1 modes carry no net shear or moment).
 
+11. Break flow check against Takeuchi's appendix (figs. A.7, A.8; digitized in `measured.py`), beam + shell barrel.
+    Plot: `hdr_break_flow_check.png`.
+    * Nozzle mass flow (model at mid-nozzle, `m_nozzle`) follows the measured curve closely: 1230/1760/2215/2170/2110
+      kg/s at 10/20/40/60/90 ms on 24 x 25 against about 1100/1750/2150/2300/1980 measured. Integrated over
+      0-100 ms: 426 lbm (24 x 25), 416 lbm (16 x 17), 415 lbm measured.
+    * Break model: `subcooled` gives the same result as `hem` (the break sees two-phase/saturated fluid).
+      Cd = 0.8 underpredicts the flow (386 lbm) and does not lower the nozzle dp, so it is not a justified lever.
+    * Pressure at the break: the model's pipe-end node stays subcooled (1000-1240 psia) with the whole
+      flashing drop in the orifice, while the test and MULTIFLEX show about 650-690 psia near the exit;
+      same mass flow, different location of the flashing.
+    * Fig. A.2 (post-test MULTIFLEX with vessel motion): KP0009 test about -9 bar (-130 psi) plateau with a brief
+      -11 bar (-160 psi) dip; MULTIFLEX post-test about -15 bar (-220 psi). Our 5 ms average is -320 to -390 psi,
+      about 1.5-1.8x MULTIFLEX post-test and 2.5-3x the test.
+
 ## Next step
 
 Make the solver robust to flashing reaching the downcomer (finding 5-6) before trusting finer meshes;
