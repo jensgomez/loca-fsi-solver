@@ -162,6 +162,20 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
       -11 bar (-160 psi) dip; MULTIFLEX post-test about -15 bar (-220 psi). Our 5 ms average is -320 to -390 psi,
       about 1.5-1.8x MULTIFLEX post-test and 2.5-3x the test.
 
+12. Takeuchi-resolution mesh (8 x 7, cells about 3.6 ft around by 3.5 ft high; plot `hdr_8x7_vs_test.png`).
+    It does not recover margin. Only the half-time-step runs complete:
+
+    | Case | min p top 0-20 ms [psia] | min dp, 5 ms avg [psi] | max dp [psi] | max disp [in] | max shear [lbf] | max moment [in-lbf] |
+    |---|---|---|---|---|---|---|
+    | 8 x 7 beam only, dt/2 | 1001 | -522 | 589 | 0.039 | 7.2e5 | 3.5e7 |
+    | 8 x 7 beam + shell (3 modes/harmonic), dt/2 | 991 | -479 | 518 | 0.042 | 7.2e5 | 3.2e7 |
+    | 24 x 25 beam + shell | 1184 | -390 | 211 | 0.032 | 4.7e5 | 2.4e7 |
+
+    At the default time step the beam-only run diverges at 38 ms and the beam + shell run at 4 ms (explicit
+    coupling with large cells and time steps, as found in finding 4). At dt/4 the nozzle gets about 8 cells
+    and the downcomer flashes within 3 ms. The coarse mesh gives a deeper nozzle dp and larger swings, so
+    MULTIFLEX's lower dp does not come from coarse cells smearing the nozzle sink.
+
 ## Next step
 
 Make the solver robust to flashing reaching the downcomer (finding 5-6) before trusting finer meshes;
