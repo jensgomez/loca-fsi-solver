@@ -3,6 +3,8 @@
 V6.0a  closed rectangular sheet: lattice acoustic modes (axial and diagonal) vs c/2 sqrt((m/Lx)^2+(n/Ly)^2)
 V6.0b  flexible wall on a closed sheet: piston mode vs k + rho c^2 W^2 / V; without rule 3 the
        fluid stiffness doubles
+V6.0c  mass sink on a closed rigid sheet: dp/dt vs -rho c^2 Q / V; the half-area lattice gives about 2x,
+       areas="full" gives 1x; a piston wall on the full-area lattice (no rule 3) keeps k + rho c^2 W^2 / V
 V6.2   Fritz-Kiss annulus: lattice converges to thin-gap theory; MOC matches the lattice
 """
 import importlib.util
@@ -114,3 +116,42 @@ def test_v6_2_moc_matches_lattice():
     tz = t[i] - r[i] * (t[i + 1] - t[i]) / (r[i + 1] - r[i])
     f_moc = 0.5 / np.mean(np.diff(tz[1:]))
     assert f_moc == pytest.approx(m.lattice_hydrodynamic_mass(12, 4)[1], rel=3e-3)
+
+
+def _sink_rate(areas):
+    from locafsi.network import Leg
+    rho, c, gap, n = 780.0, 1000.0, 0.15, 13
+    x = y = np.linspace(0, 3.0, n)
+    sh = sheet_network("s", x, y, gap, rho, c, areas=areas)
+    a_pipe, u = 0.03, 1.0
+    pipe = Leg("pipe", 1.0, a_pipe, rho, c)
+    sh.node_joint[(6, 6)].ends.append(("pipe", "start"))
+    net = Network(sh.legs + [pipe], sh.joints, {("pipe", "end"): ("velocity", lambda t: u)},
+                  dt=0.25 / (c * np.sqrt(2)), p0=1e7)
+    ps = []
+    while net.t < 0.2:
+        net.step()
+        ps.append(np.mean([j.p for j in sh.joints]))
+    k = len(ps) // 4
+    rate = np.polyfit(np.arange(len(ps))[k:] * net.dt, ps[k:], 1)[0]
+    return rate / (-rho * c * c * a_pipe * u / (3.0 * 3.0 * gap))
+
+
+def test_v6_0c_mass_sink_compliance():
+    """A constant withdrawal from a closed rigid sheet must depressurize it at -rho c^2 Q / V."""
+    assert _sink_rate("isotropic") == pytest.approx(2.0, rel=0.08)     # documented defect of the half-area lattice
+    assert _sink_rate("full") == pytest.approx(1.0, rel=0.05)
+
+
+def test_v6_0c_full_area_piston():
+    """Full-area lattice without rule 3 gives the same piston frequency as the half-area lattice with rule 3b."""
+    M, k = 1e5, 1e11
+    sh, dt = _sheet(nx=10, ny=5, areas="full")
+    net = Network(sh.legs, sh.joints, {}, dt=dt)
+    wall = sheet_wall("w", sh, [1.0])
+    assert wall.area == pytest.approx(LX * LY) and wall.scale == 1.0
+    st = LinearStructure(np.array([[M]]), np.array([[k]]))
+    st.x[:] = 1e-6
+    fe = np.sqrt((k + RHO * C**2 * wall.area / D) / M) / (2 * np.pi)
+    t, rec = CoupledSystem(net, st, [wall]).run(30 / fe, record=lambda s: s.st.x[0])
+    assert _peak(t, np.array(rec)) == pytest.approx(fe, rel=3e-3)

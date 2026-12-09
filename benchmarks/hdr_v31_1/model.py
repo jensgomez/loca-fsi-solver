@@ -102,6 +102,20 @@ A7.19 Shell modes per harmonic by a frequency cutoff (shell_f_max = 700 Hz, in-w
       cluster around the ring frequency (about 560-650 Hz) and a uniform pressure needs about 20 of
       them.  With the 700 Hz cutoff n = 0 keeps 21-22 modes (97-99% of the static compliance) and
       n = 2-4 keep about 27-33 (100%).  shell_n_modes=7, shell_f_max=None gives the old model.
+A7.20 Attached lines (option lines=LINES, default None = omitted as in A7.4).  The papers show the lines
+      but give no dimensions: Takeuchi (1982) figs. 2-4 models a loop C-D-E-F joining the downcomer at the
+      nozzle elevation at 0 and 180 deg (the two mixed-water withdrawal nozzles, Wolf sec. 3), dead-end
+      T-lines at 135 and 315 deg and an S-line at 225 deg near the barrel bottom, a hot-water line on top
+      of the barrel interior and a cold-water line into the lower plenum; Au-Yang et al. (1983) model
+      the cold-water line, two mixed-water lines and three valve test lines.  ASSUMED dimensions
+      (LINES): 0.2 m bore for the mixed-water loop (as the break nozzle at the same elevation) and the
+      cold-water line, 0.1 m for the hot-water, S- and T-lines; loop length 15 m, other lines 10 m
+      (S, T: 5 m), closed at the far end, rigid walls, downcomer temperature (hot line: 308 C).
+      lines_scale=(area factor, length factor) and mixed="dead" (two 7.5 m dead ends instead of a loop)
+      are the sensitivity options.
+A7.21 Lattice leg areas (option areas="full", default "isotropic" = Takeuchi's rules; trial, finding 16).
+      The half-area lattice with rule 3b is exact for wall-driven pressure but gives twice the
+      pressure drop for a mass sink such as the break nozzle; areas="full" removes that factor.
 A7.9  Probe elevations not given in the papers: BP9102 at the top node row of the
       downcomer, KP0009 at the nozzle row, KSI010 at z = 6.0 m.
 """
@@ -133,6 +147,11 @@ T_OPEN = 1.2e-3                            # A7.16
 T_VES, E_VES = 0.112, 1.9e11               # A7.17
 NOZ_COURANT = 0.9                          # A7.18
 SHELL_F_MAX = 700.0                        # A7.19 [Hz]
+# A7.20 attached lines: name -> (where, bore [m], length [m]).  where: ("dc", theta_deg, z) / "lp" / "up"
+LINES = {"mixed": (("dc", 0.0, 8.850), ("dc", 180.0, 8.850), 0.20, 15.0),     # loop between two downcomer nodes
+         "T1": (("dc", 135.0, 2.850), None, 0.10, 5.0), "T2": (("dc", 315.0, 2.850), None, 0.10, 5.0),
+         "S": (("dc", 225.0, 2.180), None, 0.10, 5.0),
+         "cold": ("lp", None, 0.20, 10.0), "hot": ("up", None, 0.10, 10.0)}
 THETA_BREAK = np.pi / 2
 E_ST, NU_ST, RHO_ST = 177e9, 0.3, 7900.0
 M_RING = 13500.0
@@ -198,14 +217,14 @@ def patch_weights(x, z, a, circ):
 def build(n_theta=16, n_z=17, model="hem", t_open=T_OPEN, cd=1.0, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0,
           nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
           shell=None, shell_n_modes=None, shell_f_max=SHELL_F_MAX, interior_mass=True, noz_l=NOZ_L, temps="graded", vessel_flex=True,
-          nozzle_courant=NOZ_COURANT):
+          nozzle_courant=NOZ_COURANT, lines=None, lines_scale=(1.0, 1.0), mixed="loop", areas="isotropic"):
     """Network, structure and walls.  n_z is chosen so that a node row lies at the nozzle."""
     h_dc, h_core = h_of(T_DC), h_of(T_CORE)
     x = np.arange(n_theta) * 2 * np.pi * R_DC / n_theta
     z = np.linspace(Z_BOT, Z_TOP, n_z + 1)
     j_noz = int(np.argmin(abs(z - Z_NOZ)))
     i_noz = int(round(THETA_BREAK / (2 * np.pi) * n_theta)) % n_theta
-    sh = sheet_network("dc", x, z, GAP, None, None, periodic_x=True, eos=EOS, h0=h_dc)
+    sh = sheet_network("dc", x, z, GAP, None, None, periodic_x=True, eos=EOS, h0=h_dc, areas=areas)
     legs, joints = list(sh.legs), list(sh.joints)
     f_ves = vessel_c_factor() if vessel_flex else 1.0
     for leg in sh.legs:
@@ -237,7 +256,35 @@ def build(n_theta=16, n_z=17, model="hem", t_open=T_OPEN, cd=1.0, n_modes=7, rig
         lp_ends.append((name, "end"))
     # barrel interior + upper plenum
     legs.append(Leg("core", Z_COVER - Z_BOT, np.pi * R_IN**2, None, None, eos=EOS, h0=h_core))
-    joints.append(Joint("lower_plenum", lp_ends + [("core", "start")]))
+    lp_extra, up_ends = [], [("core", "end")]
+    if lines:                                 # A7.20 attached lines (rigid, closed far ends)
+        fa, fl = lines_scale
+
+        def dc_joint(where):
+            _, th, zz = where
+            return sh.node_joint[(int(round(th / 360.0 * n_theta)) % n_theta, int(np.argmin(abs(z - zz))))]
+
+        def line(name, length, bore, h0):
+            legs.append(Leg(name, length * fl, fa * np.pi * bore**2 / 4, None, None, diameter=bore, eos=EOS, h0=h0))
+            return name
+
+        for name, (a, b, bore, length) in lines.items():
+            if a == "lp":
+                lp_extra.append((line("line_" + name, length, bore, h_dc), "start"))
+            elif a == "up":
+                up_ends.append((line("line_" + name, length, bore, h_core), "start"))
+            elif b is None:
+                dc_joint(a).ends.append((line("line_" + name, length, bore, h_dc), "start"))
+            elif mixed == "loop":
+                nm = line("line_" + name, length, bore, h_dc)
+                dc_joint(a).ends.append((nm, "start"))
+                dc_joint(b).ends.append((nm, "end"))
+            else:                              # two dead ends of half the loop length
+                dc_joint(a).ends.append((line("line_" + name + "a", length / 2, bore, h_dc), "start"))
+                dc_joint(b).ends.append((line("line_" + name + "b", length / 2, bore, h_dc), "start"))
+    joints.append(Joint("lower_plenum", lp_ends + [("core", "start")] + lp_extra))
+    if len(up_ends) > 1:
+        joints.append(Joint("upper_plenum_top", up_ends))
     brk = Break(a_noz, t_open=t_open, model=model, cd=cd)
     c_max = max(EOS.state(P0, h_dc)[1], EOS.state(P0, h_core)[1]) * np.sqrt(2)
     dz_min = min(x[1] - x[0], z[1] - z[0])
@@ -333,7 +380,7 @@ def inair_frequencies(n_el=17):
 def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_disp=6.0, patch=PATCH_A, dt_factor=1.0,
              nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
              shell=None, shell_n_modes=None, shell_f_max=SHELL_F_MAX, interior_mass=True, t_open=T_OPEN, noz_l=NOZ_L, temps="graded",
-             vessel_flex=True, nozzle_courant=NOZ_COURANT):
+             vessel_flex=True, nozzle_courant=NOZ_COURANT, lines=None, lines_scale=(1.0, 1.0), mixed="loop", areas="isotropic"):
     """Run the coupled transient.  Probes (ASSUMPTION A7.9 for elevations not given):
     BP9102 pressure at 90 deg, top of the downcomer; KP0009 pressure difference
     downcomer (patch-weighted, A7.10) - barrel interior at 90 deg, nozzle elevation; KSI010 radial barrel
@@ -344,12 +391,18 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_
                                   shell=shell, shell_n_modes=shell_n_modes, shell_f_max=shell_f_max,
                                   interior_mass=interior_mass,
                                   noz_l=noz_l, temps=temps, vessel_flex=vessel_flex,
-                                  nozzle_courant=nozzle_courant)
+                                  nozzle_courant=nozzle_courant, lines=lines, lines_scale=lines_scale, mixed=mixed, areas=areas)
     R = barrel_beam.reaction * (1e6 if rigid else 1.0)
     sys_ = CoupledSystem(net, st, walls)
     i0, j0, z = info["i_noz"], info["j_noz"], info["z"]
     top = sh.node_joint[(i0, len(z) - 1)]
     opp = sh.node_joint[((i0 + n_theta // 2) % n_theta, j0)]     # BP9117: 270 deg, nozzle elevation
+    # probe-location check: the 4 neighbours and the 3 x 3 patch around the nozzle node, and the dynamic
+    # pressure of the gap flow converging on the nozzle (the KP0009 tap on the barrel faces the nozzle mouth)
+    nbr = [sh.node_joint[((i0 + di) % n_theta, j0 + dj)] for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+    p33 = [sh.node_joint[((i0 + di) % n_theta, j0 + dj)] for di in (-1, 0, 1) for dj in (-1, 0, 1)]
+    noz_jt = sh.node_joint[(i0, j0)]
+    gap_ends = [(net.legs[nm], 0 if end == "start" else -1) for nm, end in noz_jt.ends if nm.startswith("dc")]
     pw = [(sh.node_joint[k], w) for k, w in info["patch"].items()]
     core = net.legs["core"]
     zb = info["zb"]
@@ -371,12 +424,15 @@ def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_
         return (top.p, sum(w * jn.p for jn, w in pw) - float(np.interp(s_noz, grid, core.p)),
                 d_beam + d_shell, float(np.sum(s.wall_forces()[:n_beam_walls])), V, Mo,
                 s.net.legs["nozzle"].p[0], d_shell, -noz.rho_n[i_mid] * noz.u[i_mid] * noz.area,
-                sum(w * jn.p for jn, w in pw), float(np.interp(s_noz, grid, core.p)), opp.p)
+                sum(w * jn.p for jn, w in pw), float(np.interp(s_noz, grid, core.p)), opp.p,
+                float(np.mean([j.p for j in nbr])), float(np.mean([j.p for j in p33])),
+                float(np.mean([0.5 * lg.rho_n[k] * lg.u[k] ** 2 for lg, k in gap_ends])), core.p[-1])
 
     t, r = sys_.run(t_end, record=rec)
     r = np.array(r)
     return dict(t=t, p_top90=r[:, 0], dp_noz90=r[:, 1], disp_120=r[:, 2], F_hyd=r[:, 3],
                 V_support=r[:, 4], M_support=r[:, 5], p_break=r[:, 6], disp_120_shell=r[:, 7], m_nozzle=r[:, 8],
                 p_dc_noz=r[:, 9], p_in_noz=r[:, 10], p_dc_opp=r[:, 11],
+                p_dc_nbr=r[:, 12], p_dc_3x3=r[:, 13], q_gap=r[:, 14], p_up=r[:, 15],
                 break_out=net.break_mass_out[("nozzle", "start")], z_disp=zb[k_disp],
                 flash_time=net.flash_time)

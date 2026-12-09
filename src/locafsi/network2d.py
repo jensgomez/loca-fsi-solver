@@ -26,6 +26,15 @@ Leg areas (``areas=``):
       dx = dy.  Kept to reproduce the paper's Fritz-Kiss mesh (dx = 53.6 mm,
       dy = 88.9 mm).
 
+  "full"  A_x = D dy, A_y = D dx: every leg carries the whole sheet strip.  With
+      rule 2 the lattice then has the sheet's plane-wave impedance and bulk
+      compliance, so the pressure response to a mass source or sink (a break
+      nozzle on a joint) is right; with "isotropic" it is twice too large
+      (test V6.0c).  Rule 3 is not needed (sheet_wall uses scale 1 and the
+      true wall area); wall-driven problems give identical results.  The
+      lattice volume is twice the sheet volume (Sheet.overlap = 2), which
+      matters only for long-term inventory.
+
 Legs on a non-periodic edge of the sheet carry half the area (half a cell),
 so the lattice volume equals the sheet volume exactly.
 
@@ -59,6 +68,7 @@ class Sheet:
     periodic_x: bool
     node_joint: Dict[Tuple[int, int], Joint] = field(default_factory=dict)
     leg_geom: Dict[str, dict] = field(default_factory=dict)   # name -> i/j ends, mid, dir, length
+    overlap: float = 1.0                           # lattice volume / sheet volume (2 for areas="full")
 
     def node_pressure(self, net, i, j):
         return self.node_joint[(i, j)].p if (i, j) in self.node_joint else None
@@ -97,10 +107,12 @@ def sheet_network(prefix: str, x: np.ndarray, y: np.ndarray, gap: float, rho: Op
         raise ValueError("sheet_network needs uniform node spacing")
     if areas == "isotropic":
         Ax, Ay = 0.5 * gap * dy, 0.5 * gap * dx
+    elif areas == "full":
+        Ax, Ay = gap * dy, gap * dx
     elif areas == "takeuchi":
         Ax = Ay = gap * dx * dy / (dx + dy)
     else:
-        raise ValueError("areas must be 'isotropic' or 'takeuchi'")
+        raise ValueError("areas must be 'isotropic', 'full' or 'takeuchi'")
     c_leg = None if c is None else c * (SQRT2 if scale_c else 1.0)
     fixed = fixed or {}
     legs, geom = [], {}
@@ -140,12 +152,12 @@ def sheet_network(prefix: str, x: np.ndarray, y: np.ndarray, gap: float, rho: Op
         jt = Joint(f"{prefix}n{i}_{j}", e, p_fixed=fixed.get((i, j)))
         joints.append(jt)
         node_joint[(i, j)] = jt
-    return Sheet(legs, joints, x, y, gap, periodic_x, node_joint, geom)
+    return Sheet(legs, joints, x, y, gap, periodic_x, node_joint, geom, overlap=2.0 if areas == "full" else 1.0)
 
 
 def sheet_wall(name: str, sheet: Sheet, g, *, side: float = 1.0, area: Optional[float] = None,
                cosine: Optional[Callable[[float, float], float]] = None,
-               select: Optional[Callable[[dict], bool]] = None, rule_3b: bool = True) -> Wall:
+               select: Optional[Callable[[dict], bool]] = None, rule_3b: Optional[bool] = None) -> Wall:
     """Wall over (part of) a sheet: one face of the gap.
 
     Per-leg wall areas W_i are proportional to the leg volume A_i L_i, so a
@@ -158,7 +170,9 @@ def sheet_wall(name: str, sheet: Sheet, g, *, side: float = 1.0, area: Optional[
     """
     chosen = [(n, gm) for n, gm in sheet.leg_geom.items() if select is None or select(gm)]
     vol = np.array([gm["area"] * gm["length"] for _, gm in chosen])
-    W_tot = vol.sum() / sheet.gap if area is None else float(area)
+    W_tot = vol.sum() / sheet.gap / sheet.overlap if area is None else float(area)
+    if rule_3b is None:                       # full-area legs carry the physical pressure: no rule 3
+        rule_3b = sheet.overlap == 1.0
     attach = []
     for (n, gm), v in zip(chosen, vol):
         f = side * (cosine(gm["xm"], gm["ym"]) if cosine else 1.0)
