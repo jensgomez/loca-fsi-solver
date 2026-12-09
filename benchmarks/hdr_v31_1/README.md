@@ -90,6 +90,26 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
    A real fix needs a nonequilibrium (relaxation) model with a transported vapour fraction, so that density
    changes continuously during flashing, plus a joint model for choked two-phase flow.
 
+8. Nozzle losses (option 1, assumption A7.12): inlet loss K = 0.5 at the downcomer/nozzle joint plus Darcy
+   friction f = 0.015 in the nozzle (`simulate(..., nozzle_k=0.5, nozzle_f=0.015)`; default off).
+   Plot: `hdr_nozzle_losses.png`.
+
+   | Case | flashing | min dp nozzle [psi] | min p top [psia] | max disp [in] | max shear [lbf] | max moment [in-lbf] |
+   |---|---|---|---|---|---|---|
+   | 16 x 17, dt | none | -644 | 1150 | 0.0257 | 4.81e5 | 2.20e7 |
+   | 16 x 17, dt/2 | none | -487 | 1201 | 0.0253 | 4.18e5 | 2.17e7 |
+   | 16 x 17, dt/4 | none | -732 | 996 | 0.0369 | 6.66e5 | 3.22e7 |
+   | 24 x 25, dt | none | -548 | 1154 | 0.0288 | 4.56e5 | 2.31e7 |
+   | 24 x 25, dt/2 | none | -498 | 1160 | 0.0269 | 3.97e5 | 2.34e7 |
+   | 32 x 33, dt | none | -546 | 1218 | 0.0268 | 4.25e5 | 2.24e7 |
+   | 16 x 17, dt/4, friction only | 10.9 ms, diverges | | | | | |
+   | 16 x 17, spread nozzle, friction only | diverges | | | | | |
+
+   The inlet loss is what matters: with it the dt/4 run no longer flashes; friction alone does not help.
+   The mesh results agree closely, and the minimum dp is set by early spikes (the smoother envelope is
+   about -400 to -450 psi). The dt/4 run is still an outlier: noisy in 5-25 ms while the nozzle is
+   two-phase, then larger amplitudes (0.037 in, 6.7e5 lbf). Break mass in 100 ms is about 410 lbm in all cases.
+
 ## Next step
 
 Make the solver robust to flashing reaching the downcomer (finding 5-6) before trusting finer meshes;

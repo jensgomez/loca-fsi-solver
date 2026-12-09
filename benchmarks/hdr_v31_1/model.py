@@ -49,6 +49,12 @@ A7.10 Nozzle connection: single lattice node (default, patch=None).  Option
       (``network.Distributor``); the nozzle probe then reads the patch-weighted
       pressure.  With a = 0.6 m the runs flash the downcomer to saturation and
       blow up at 22-26 ms on 16x17, 24x25 and 32x33 (see README, finding 5).
+A7.12 Nozzle losses (option, default off): inlet loss coefficient nozzle_k at
+      the downcomer/nozzle joint (sharp-edged inlet ~0.5) and Darcy friction
+      factor nozzle_f along the nozzle (~0.015 for a 0.2 m steel pipe at
+      Re ~ 1e7).  Wolf (1982) table 2 lists friction and orifice losses at the
+      downcomer-to-nozzle transition as a damping mechanism.  The inlet loss
+      needs the single-node connection (patch=None).
 A7.9  Probe elevations not given in the papers: BP9102 at the top node row of the
       downcomer, KP0009 at the nozzle row, KSI010 at z = 6.0 m.
 """
@@ -112,7 +118,8 @@ def patch_weights(x, z, a, circ):
     return {k: v / tot for k, v in w.items()}
 
 
-def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0):
+def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0,
+          nozzle_k=0.0, nozzle_f=0.0):
     """Network, structure and walls.  n_z is chosen so that a node row lies at the nozzle."""
     h_dc, h_core = h_of(T_DC), h_of(T_CORE)
     x = np.arange(n_theta) * 2 * np.pi * R_DC / n_theta
@@ -123,10 +130,12 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, n_modes=7, rigid=False, 
     legs, joints = list(sh.legs), list(sh.joints)
     # break nozzle: start = break, end = downcomer node at 90 deg
     a_noz = np.pi * NOZ_D**2 / 4
-    legs.append(Leg("nozzle", NOZ_L, a_noz, None, None, eos=EOS, h0=h_dc))
+    legs.append(Leg("nozzle", NOZ_L, a_noz, None, None, diameter=NOZ_D, friction=nozzle_f, eos=EOS, h0=h_dc))
     if patch is None:
         weights = {(i_noz, j_noz): 1.0}
         sh.node_joint[(i_noz, j_noz)].ends.append(("nozzle", "end"))
+        if nozzle_k > 0:
+            sh.node_joint[(i_noz, j_noz)].loss["nozzle"] = nozzle_k
         dist = []
     else:
         weights = patch_weights(x, z, patch, 2 * np.pi * R_DC)
@@ -175,12 +184,14 @@ def inair_frequencies(n_el=17):
     return natural_frequencies(K, M)[0]
 
 
-def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0, patch=PATCH_A, dt_factor=1.0):
+def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", z_disp=6.0, patch=PATCH_A, dt_factor=1.0,
+             nozzle_k=0.0, nozzle_f=0.0):
     """Run the coupled transient.  Probes (ASSUMPTION A7.9 for elevations not given):
     BP9102 pressure at 90 deg, top of the downcomer; KP0009 pressure difference
     downcomer (patch-weighted, A7.10) - barrel interior at 90 deg, nozzle elevation; KSI010 radial barrel
     displacement at 120 deg, z = z_disp ("upper middle elevation")."""
-    net, st, walls, sh, info = build(n_theta, n_z, model, rigid=rigid, patch=patch, dt_factor=dt_factor)
+    net, st, walls, sh, info = build(n_theta, n_z, model, rigid=rigid, patch=patch, dt_factor=dt_factor,
+                                  nozzle_k=nozzle_k, nozzle_f=nozzle_f)
     R = barrel_beam.reaction * (1e6 if rigid else 1.0)
     sys_ = CoupledSystem(net, st, walls)
     i0, j0, z = info["i_noz"], info["j_noz"], info["z"]
