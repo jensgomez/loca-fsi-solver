@@ -203,7 +203,26 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
     the dp much less than FLUX's (elastic about -8 bar): FLUX keeps shell harmonics up to n = 16 and K-FIX needed
     6 deg zoning, so the missing local (high-n) barrel compliance at the nozzle is the next candidate.
 
+14. Higher shell harmonics (Jerald: n = 16, then n = 24; `plot_harmonics.py`, plot `hdr_harmonics_vs_test.png`).
+    Revised inputs, beam + shell n = 0, 2..n_max, 0-60 ms, lattice with 4 nodes per circumferential wave.
+    In water the lowest n = 16 mode is 652 Hz and the lowest n = 24 mode 1577 Hz. All runs are stable and none flashes.
+
+    | Case | min p top 0-20 ms [psia] | min dp, 5 ms avg [psi] | first disp peak [in] | max disp 0-60 ms [in] | max shear [lbf] | run time |
+    |---|---|---|---|---|---|---|
+    | 64 x 33, n <= 4 | 1289 | -329 | 0.025 | 0.029 | 4.0e5 | 19 min |
+    | 64 x 33, n <= 16 | 1287 | -329 | 0.026 | 0.030 | 4.0e5 | 22 min |
+    | 96 x 33, n <= 4 | 1302 | -318 | 0.025 | 0.029 | 3.9e5 | 45 min |
+    | 96 x 33, n <= 24 | 1299 | -317 | 0.025 | 0.029 | 3.9e5 | 55 min |
+
+    The harmonics above n = 4 change nothing that matters: dp by under 1 psi, displacement by about 0.001 in.
+    These modes are stiff (hundreds of Hz and up), so the local barrel dent at the nozzle sweeps too little volume to
+    relieve the pressure. The shell displacement at 120 deg grows from 0.011 to 0.014-0.015 in. Fine lattices are
+    also not the lever: 64 and 96 around give -317 to -329 psi, inside the 16 x 17 to 32 x 33 spread. So the
+    remaining gap to the test and to FLUX/K-FIX is not barrel shell flexibility in this model. Candidates left: the
+    nozzle-to-downcomer junction (a 1D leg into one lattice node, vs FLUX's axisymmetric nozzle into a 3D
+    vessel), the 1D barrel interior (no circumferential pressure field inside), and the HEM nozzle physics.
+
 ## Next step
 
-Candidates (finding 13): higher shell harmonics (n = 5 to 10 or more, with a finer circumferential lattice), the
-nozzle-to-downcomer junction representation, and the attached loops (A83-BW: about 18% lower head-to-head dp).
+Candidates (finding 14): the nozzle-to-downcomer junction representation, the 1D barrel interior, and the attached
+loops (A83-BW: about 18% lower head-to-head dp). Higher shell harmonics were tried and do not help (finding 14).
