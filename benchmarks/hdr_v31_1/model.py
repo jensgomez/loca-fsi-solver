@@ -73,6 +73,29 @@ A7.15 Shell modes (option shell=(0, 2, 3, 4)): the barrel's n != 1 radial
       leg area.  interior_mass=True adds the interior water as an incompressible
       added mass rho R / n per unit area for n >= 2 (Takeuchi's 1D barrel interior
       has no such term; he tuned SRATIO instead).
+A7.16 Revised inputs (2026-12-09, from the comparison-code papers in the same NED issue):
+      * Break pipe length NOZ_L = 1.506 m to the rupture disc: FLUX (Ludwig & Schumann 1982,
+        table 1) uses 1.50 m; K-FIX post-test (Rivard et al. 1982) adds 13.7 cm for the disc holder
+        to Takeuchi's 1.369 m.  Option noz_l.
+      * Disc opening T_OPEN = 1.2 ms (K-FIX post-test: measured 1.2 ms; FLUX best fit 1.3 ms).
+      * Graded initial temperatures (temps="graded", Au-Yang et al. 1983 table 1): downcomer
+        268 C at the top to 263 C at the bottom, lower plenum 261 C, barrel interior 298 C at
+        the barrel bottom to 308 C at the top flange and above.  temps="uniform" keeps A7.5.
+      * Break-pipe friction NOZ_F = 0.021 (cast-iron roughness, 0.26 mm: K-FIX doubled its
+        commercial-steel value to match the measured pressure drop along the pipe).
+A7.17 Vessel wall flexibility (vessel_flex=True): the hoop compliance of the vessel wall
+      (thickness T_VES = 0.112 m, FLUX sec. 3.3; E_VES = 1.9e11 Pa, ferritic steel at 270 C)
+      lowers the downcomer sound speed by the Korteweg factor 1/sqrt(1 + rho c^2 D), with
+      D = dA/(A dp) = R_VES R_vm^2 / (E t R_DC GAP) for the annulus.  This is how FLUX treats
+      it (23% lower); here 24%.  Applied as a constant factor on the downcomer legs (c_scale),
+      i.e. for subcooled fluid; the flash guard flags any run where it would not hold.
+A7.18 Nozzle Courant number (nozzle_courant, default 0.9).  The HEM nozzle is sensitive to its
+      cell count: with the 1.506 m pipe the time step gives 7 cells at Courant 0.995 on 24 x 25
+      (almost no interpolation dissipation) and the two-phase plug reaches the downcomer at 4.7 ms;
+      Takeuchi's 1.369 m gave 6 cells at Courant 0.94 and no flashing.  The cell count is now
+      set from a target Courant number rather than left to the length, so that a small length
+      change does not flip the run.  This is numerical dissipation, as in MULTIFLEX (FLUX paper:
+      the wave damping seen in HEM codes is "essentially of numerical nature").
 A7.9  Probe elevations not given in the papers: BP9102 at the top node row of the
       downcomer, KP0009 at the nozzle row, KSI010 at z = 6.0 m.
 """
@@ -98,17 +121,43 @@ R_MID = R_OUT - T_WALL / 2
 R_IN = R_OUT - T_WALL
 R_DC = R_OUT + GAP / 2                     # mean radius of the downcomer annulus
 R_VES = R_OUT + GAP
-NOZ_L, NOZ_D = 1.369, 0.200
+NOZ_L, NOZ_D = 1.506, 0.200                # A7.16 (Takeuchi: 1.369 m)
+NOZ_L_TAKEUCHI = 1.369
+T_OPEN = 1.2e-3                            # A7.16
+T_VES, E_VES = 0.112, 1.9e11               # A7.17
+NOZ_COURANT = 0.9                          # A7.18
 THETA_BREAK = np.pi / 2
 E_ST, NU_ST, RHO_ST = 177e9, 0.3, 7900.0
 M_RING = 13500.0
-NOZ_K, NOZ_F, NOZ_CELLS = 0.5, 0.015, None  # A7.12, A7.13 (None: cells set by the time step)
+NOZ_K, NOZ_F, NOZ_CELLS = 0.5, 0.021, None  # A7.12, A7.13 (None: cells set by the time step)
 PATCH_A = None                              # A7.10 nozzle patch half-width [m]; None = single node
 PAPER_INAIR_MODE1 = 13.36                  # Takeuchi table 2, beam model incl. vessel
 
 
 def h_of(T):
     return IF97Water().liquid_pT(P0, T)[2]
+
+
+def T_dc(z, temps="graded"):
+    """Downcomer temperature [K] at elevation z (A7.16)."""
+    if temps == "uniform":
+        return T_DC
+    return T_DC - 5.0 * float(np.clip((Z_TOP - z) / (Z_TOP - Z_BOT), 0, 1))
+
+
+def T_core(z, temps="graded"):
+    """Barrel-interior / upper-plenum temperature [K] at elevation z (A7.16)."""
+    if temps == "uniform":
+        return T_CORE
+    return T_CORE - 10.0 * float(np.clip((Z_TOP - z) / (Z_TOP - Z_BOT), 0, 1))
+
+
+def vessel_c_factor():
+    """Korteweg factor for the downcomer sound speed from vessel hoop compliance (A7.17)."""
+    rho, c, _ = IF97Water().liquid_pT(P0, T_DC)
+    r_vm = R_VES + T_VES / 2
+    D = R_VES * r_vm**2 / (E_VES * T_VES * R_DC * GAP)
+    return 1.0 / np.sqrt(1.0 + rho * c**2 * D)
 
 
 def barrel_beam(n_el):
@@ -139,9 +188,10 @@ def patch_weights(x, z, a, circ):
     return {k: v / tot for k, v in w.items()}
 
 
-def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, cd=1.0, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0,
+def build(n_theta=16, n_z=17, model="hem", t_open=T_OPEN, cd=1.0, n_modes=7, rigid=False, patch=PATCH_A, dt_factor=1.0,
           nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
-          shell=None, shell_n_modes=7, interior_mass=True):
+          shell=None, shell_n_modes=7, interior_mass=True, noz_l=NOZ_L, temps="graded", vessel_flex=True,
+          nozzle_courant=NOZ_COURANT):
     """Network, structure and walls.  n_z is chosen so that a node row lies at the nozzle."""
     h_dc, h_core = h_of(T_DC), h_of(T_CORE)
     x = np.arange(n_theta) * 2 * np.pi * R_DC / n_theta
@@ -150,9 +200,13 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, cd=1.0, n_modes=7, rigid
     i_noz = int(round(THETA_BREAK / (2 * np.pi) * n_theta)) % n_theta
     sh = sheet_network("dc", x, z, GAP, None, None, periodic_x=True, eos=EOS, h0=h_dc)
     legs, joints = list(sh.legs), list(sh.joints)
+    f_ves = vessel_c_factor() if vessel_flex else 1.0
+    for leg in sh.legs:
+        leg.h0 = h_of(T_dc(sh.leg_geom[leg.name]["ym"], temps))
+        leg.c_scale *= f_ves
     # break nozzle: start = break, end = downcomer node at 90 deg
     a_noz = np.pi * NOZ_D**2 / 4
-    legs.append(Leg("nozzle", NOZ_L, a_noz, None, None, diameter=NOZ_D, friction=nozzle_f, eos=EOS, h0=h_dc,
+    legs.append(Leg("nozzle", noz_l, a_noz, None, None, diameter=NOZ_D, friction=nozzle_f, eos=EOS, h0=h_dc,
                     n_max=nozzle_cells))
     if patch is None:
         weights = {(i_noz, j_noz): 1.0}
@@ -170,7 +224,8 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, cd=1.0, n_modes=7, rigid
     lp_ends = []
     for i in range(n_theta):
         name = f"lp{i}"
-        legs.append(Leg(name, l_lp, v_lp / (n_theta * l_lp), None, None, eos=EOS, h0=h_dc))
+        legs.append(Leg(name, l_lp, v_lp / (n_theta * l_lp), None, None, eos=EOS,
+                        h0=h_dc if temps == "uniform" else h_of(261.0 + 273.15)))
         sh.node_joint[(i, 0)].ends.append((name, "start"))
         lp_ends.append((name, "end"))
     # barrel interior + upper plenum
@@ -179,8 +234,18 @@ def build(n_theta=16, n_z=17, model="hem", t_open=1e-3, cd=1.0, n_modes=7, rigid
     brk = Break(a_noz, t_open=t_open, model=model, cd=cd)
     c_max = max(EOS.state(P0, h_dc)[1], EOS.state(P0, h_core)[1]) * np.sqrt(2)
     dz_min = min(x[1] - x[0], z[1] - z[0])
+    if nozzle_cells is None and nozzle_courant is not None:   # A7.18: cells from a target Courant number
+        dt0 = dt_factor * dz_min / c_max
+        noz_leg = next(lg for lg in legs if lg.name == "nozzle")
+        noz_leg.n_max = max(1, int(np.floor(nozzle_courant * noz_l / (EOS.state(P0, h_dc)[1] * dt0) + 1e-9)))
     net = Network(legs, joints, {("nozzle", "start"): brk}, dt=dt_factor * dz_min / c_max, p0=P0, adaptive=False,
                   distributors=dist, flash_guard=("dc",))
+    if temps != "uniform":                    # graded core: set the nodal enthalpy along the leg
+        core = net.legs["core"]
+        zc = Z_BOT + core.z
+        core.h = np.array([h_of(T_core(zz, temps)) for zz in zc])
+        core.rho_n, core.c_n, _, _ = core.eos.props(core.p, core.h)
+        core.c_n = core.c_n * core.c_scale
     # beam with a node at every sheet row; one wall per beam node (tributary rows)
     M, K, zb = barrel_beam(n_z)
     assert np.allclose(np.sort(zb), z)
@@ -260,15 +325,18 @@ def inair_frequencies(n_el=17):
 
 def simulate(t_end=0.1, n_theta=16, n_z=17, rigid=False, model="hem", cd=1.0, z_disp=6.0, patch=PATCH_A, dt_factor=1.0,
              nozzle_k=NOZ_K, nozzle_f=NOZ_F, nozzle_cells=NOZ_CELLS, zeta=0.0,
-             shell=None, shell_n_modes=7, interior_mass=True):
+             shell=None, shell_n_modes=7, interior_mass=True, t_open=T_OPEN, noz_l=NOZ_L, temps="graded",
+             vessel_flex=True, nozzle_courant=NOZ_COURANT):
     """Run the coupled transient.  Probes (ASSUMPTION A7.9 for elevations not given):
     BP9102 pressure at 90 deg, top of the downcomer; KP0009 pressure difference
     downcomer (patch-weighted, A7.10) - barrel interior at 90 deg, nozzle elevation; KSI010 radial barrel
     displacement at 120 deg, z = z_disp ("upper middle elevation")."""
-    net, st, walls, sh, info = build(n_theta, n_z, model, cd=cd, rigid=rigid, patch=patch, dt_factor=dt_factor,
-                                  nozzle_k=nozzle_k, nozzle_f=nozzle_f,
+    net, st, walls, sh, info = build(n_theta, n_z, model, t_open=t_open, cd=cd, rigid=rigid, patch=patch,
+                                  dt_factor=dt_factor, nozzle_k=nozzle_k, nozzle_f=nozzle_f,
                                   nozzle_cells=nozzle_cells, zeta=zeta,
-                                  shell=shell, shell_n_modes=shell_n_modes, interior_mass=interior_mass)
+                                  shell=shell, shell_n_modes=shell_n_modes, interior_mass=interior_mass,
+                                  noz_l=noz_l, temps=temps, vessel_flex=vessel_flex,
+                                  nozzle_courant=nozzle_courant)
     R = barrel_beam.reaction * (1e6 if rigid else 1.0)
     sys_ = CoupledSystem(net, st, walls)
     i0, j0, z = info["i_noz"], info["j_noz"], info["z"]

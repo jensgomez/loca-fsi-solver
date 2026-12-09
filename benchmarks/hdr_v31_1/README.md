@@ -176,9 +176,34 @@ Rigid barrel (16 x 17): shear 2.06e6 lbf, moment 3.4e8 in-lbf.
     and the downcomer flashes within 3 ms. The coarse mesh gives a deeper nozzle dp and larger swings, so
     MULTIFLEX's lower dp does not come from coarse cells smearing the nozzle sink.
 
+13. Revised inputs from the other 1982 HDR code papers (assumptions A7.16 to A7.18; references K77-HDR, R82-KFIX,
+    L82-FLUX, C82-STW, A83-BW). Break pipe 1.506 m to the rupture disc (FLUX, K-FIX), disc opening 1.2 ms (K-FIX),
+    graded initial temperatures (A83-BW table 1), pipe friction 0.021 (K-FIX: cast-iron roughness), vessel hoop
+    flexibility as a 24% lower downcomer sound speed (FLUX uses 23%), and the nozzle cell count set from a target
+    Courant number of 0.9. Plot: `hdr_revised_vs_test.png` (`plot_revised.py`).
+    * The longer pipe alone made the 24 x 25 run flash the downcomer at 4.7 ms: it put the nozzle at Courant 0.995,
+      i.e. with almost no interpolation dissipation. Takeuchi's 1.369 m gave Courant 0.94. With the Courant target
+      the cell counts are the same as before (4, 6, 8) and no run flashes. The HEM nozzle relies on this numerical
+      dissipation, as FLUX notes for MULTIFLEX.
+    * Vessel flexibility alone lowers the nozzle dp minimum from -547 to -460 psi (24 x 25).
+
+    | Case (beam + shell) | min p top 0-20 ms [psia] | min dp, 5 ms avg [psi] | first disp peak [in] | max disp [in] | max shear [lbf] | max moment [in-lbf] | break mass 0-100 ms [lbm] |
+    |---|---|---|---|---|---|---|---|
+    | HDR test | 1349 | -131 | 0.035 at 20 ms | 0.035 | | | 415 |
+    | MULTIFLEX pre-test / post-test | 1291 | -290 / about -220 | | 0.039 | | | |
+    | previous inputs, 24 x 25 | 1184 | -388 | 0.030 at 16 ms | 0.032 | 4.7e5 | 2.4e7 | 426 |
+    | revised, 16 x 17 | 1285 | -334 | 0.029 at 17 ms | 0.030 | 5.1e5 | 2.8e7 | 419 |
+    | revised, 24 x 25 | 1358 | -262 | 0.023 at 16 ms | 0.028 | 3.8e5 | 2.2e7 | 398 |
+    | revised, 32 x 33 | 1270 | -357 | 0.028 at 18 ms | 0.028 | 4.9e5 | 2.8e7 | 413 |
+    | revised, rigid barrel, 24 x 25 | 1310 | -294 | | | 1.1e6 | 1.3e8 | 397 |
+
+    The top-of-downcomer pressure now matches the test (1270-1358 vs 1349 psia; before 1184). The nozzle dp drops
+    to -262..-357 psi, at or a little above MULTIFLEX pre-test (-290), still 2-2.7x the test. Our rigid barrel gives
+    -294 psi against about -175 psi (-12 bar) for FLUX and B&W CRAFT2 rigid barrels, and our flexible barrel relieves
+    the dp much less than FLUX's (elastic about -8 bar): FLUX keeps shell harmonics up to n = 16 and K-FIX needed
+    6 deg zoning, so the missing local (high-n) barrel compliance at the nozzle is the next candidate.
+
 ## Next step
 
-Make the solver robust to flashing reaching the downcomer (finding 5-6) before trusting finer meshes;
-options are a delayed-flashing (nonequilibrium) model in the nozzle and adaptive time stepping with
-flashed lattice legs. Then a beam + shell barrel model (shell modes n >= 2 using Takeuchi's projector method) is the
-expected fix for finding 2, and it is checked against Takeuchi's table 2 shell frequencies.
+Candidates (finding 13): higher shell harmonics (n = 5 to 10 or more, with a finer circumferential lattice), the
+nozzle-to-downcomer junction representation, and the attached loops (A83-BW: about 18% lower head-to-head dp).

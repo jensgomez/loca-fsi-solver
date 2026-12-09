@@ -32,7 +32,7 @@ def test_v7_1_inair_frequencies():
 
 def test_v7_2_penetration_factor_on_takeuchi_mesh():
     m = _model()
-    net, st, walls, sh, info = m.build(8, 7, patch=None)
+    net, st, walls, sh, info = m.build(8, 7, patch=None, vessel_flex=False)   # Takeuchi: rigid vessel
     jt = sh.node_joint[(info["i_noz"], info["j_noz"])]
     Y = {}
     for name, end in jt.ends:
